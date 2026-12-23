@@ -11,7 +11,7 @@ import { LoadAgain } from "@/components/result-page";
 import { FreshUntil } from "@/components/fresh-until";
 import { GatePage, TapGate } from "@/components/tap-gate";
 import { CONTACT_URL, SEAL_EXPLAINED_URL } from "@/lib/links";
-import { BUSY, DOWN, NOT_LOADED, PASS_NOT_LOADED, SAVED_TODAY } from "@/lib/seal-texts";
+import { BUSY, DOWN, NOT_LOADED, PASS_NOT_LOADED, SAVED_TODAY, TAP_TWICE } from "@/lib/seal-texts";
 import { OLD_RECORD, SERIAL, TAPPED_AT, daysLater, event, pass, tap } from "@/test/samples";
 import { asElement, draw, verifier } from "@/test/render";
 import HomePage from "./page";
@@ -35,6 +35,7 @@ test("a fresh genuine tap: seal genuine, what it is on, the pass as the one butt
   const { text, links } = draw(page);
   assert.match(text, /^Seal genuine If you have just held your phone to this seal, it is one of ours\. That doesn't show what is in the bottle or whether it has been opened\./);
   assert.match(text, /Belongs on Tom Ford, Rose d'Amalfi 100 ml Attached Neck of the bottle, 6 October 2026 Pass number SN-2026-000006/);
+  assert.ok(text.includes(TAP_TWICE), "a copied link gives itself away at the second tap");
   assert.ok(text.includes(SAVED_TODAY));
   assert.match(text, /How this was checked .*Reading number 18\./);
   assert.deepEqual(links, { "See the bottle's pass": `/p/${SERIAL}`, "What is stored": "/privacy" }, "no way to the pages that are switched off");
@@ -69,7 +70,7 @@ test("a result opened days later says when the check was", async (t) => {
   assert.match(text, /^Result from 23 December 2026, 14:02 This page shows an earlier check, not a new one\./);
   assert.match(text, /Result then Seal genuine/);
   assert.match(html, /<time dateTime="2026-12-23T13:02:00\.000Z">/);
-  assert.ok(!text.includes(SAVED_TODAY));
+  assert.ok(!text.includes(SAVED_TODAY) && !text.includes(TAP_TWICE));
 });
 
 test("a repeated or foreign link: no pass is looked up, no bottle named, no way to a pass", async (t) => {
@@ -85,6 +86,23 @@ test("a repeated or foreign link: no pass is looked up, no bottle named, no way 
     assert.deepEqual(links, link);
     assert.deepEqual(asked, ["/api/tap/31"], `${verdict}: only the tap itself`);
     assert.doesNotMatch(text, /Tom Ford|SN-2026|04AABB/, "neither the bottle nor the chip's number");
+    assert.doesNotMatch(text, CHAIN);
+    t.mock.restoreAll();
+  }
+});
+
+test("a bottle that is being sealed, and one that has its pass by now: nothing about the bottle, the chip or the staff", async (t) => {
+  t.mock.timers.enable(at(TAPPED_AT + 3));
+  for (const [sealing, title, link] of [
+    ["open", "Sealing not finished This seal is being put on a bottle and has no pass yet.", { "Contact FlaconVault": CONTACT_URL }],
+    ["done", "This seal has a pass now Hold your phone to the seal again to check it.", { "How the seal works": SEAL_EXPLAINED_URL }],
+  ] as const) {
+    const asked = verifier(t, { "/api/tap/31": tap({ verdict: "UNREGISTERED", serial: null, record: null, sealing }), [PASS_PATH]: pass() });
+    // without STAFF_URL there is no way in for the staff, although the address has the tap's token (app/staff-link.test.ts)
+    const { text, links, html } = draw(await sealCheck({ tap: "31", k: "tok" }));
+    assert.ok(text.startsWith(title), text);
+    assert.deepEqual([links, asked], [link, ["/api/tap/31"]]);
+    assert.doesNotMatch(html, /staff|bg-ok|text-ok/i);
     assert.doesNotMatch(text, CHAIN);
     t.mock.restoreAll();
   }
@@ -192,6 +210,14 @@ test("the pass: who sealed the bottle, when, what happened since; no chain, no o
   assert.doesNotMatch(text, /example/i);
 });
 
+test("a pass made by sealing: concentration and size, and the day of a correction", async (t) => {
+  verifier(t, { [PASS_PATH]: pass({ name: "Rose d'Amalfi", concentration: "EDP", volumeMl: 100, batch: null, correctedAt: daysLater(-1), testPhase: false }) });
+  const { text } = draw(await passPage());
+  assert.match(text, /Sealed on 6 October 2026 Concentration EDP Size 100 ml Seal last checked/);
+  assert.match(text, /Seal checked 23 December 2026 Details corrected 22 December 2026 Seal attached/);
+  assert.doesNotMatch(text, /Batch code|test phase/);
+});
+
 test("a pass that has a copy on Solana doesn't mention it here: that belongs to the expert pages", async (t) => {
   verifier(t, { [PASS_PATH]: pass({ asset: "11111111111111111111111111111111" }) });
   const { text, html } = draw(await passPage());
@@ -213,7 +239,8 @@ test("a closed pass, a pass without a seal, a sample, an open report each say so
   assert.match(bare, /No seal attached yet/);
   assert.match(bare, /Seal last checked Not yet/);
   assert.match(bare, /Nothing has been recorded yet\./);
-  assert.match(await page({ example: true }), /This is an example pass, not a real bottle\./);
+  assert.match(await page({ testPhase: true }), /This pass is from our test phase\. This page doesn't show/);
+  assert.match(await page({ example: true, testPhase: true }), /Seal in use This is an example pass, not a real bottle\. This page doesn't show/);
   assert.match(await page({ events: [event({ type: EventType.SEAL_DEAD, status: "reported" })] }), /There is an unchecked report about this seal\./);
   // an entry whose maker our record doesn't name gives no "Sealed by" row, never the issuer's label in its place
   assert.doesNotMatch(await page({ events: [event({})], issuerLabel: "Some Shop" }), /Sealed by|Some Shop/);

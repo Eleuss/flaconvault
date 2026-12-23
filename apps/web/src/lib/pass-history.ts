@@ -56,9 +56,10 @@ function noteOf(e: PassportEvent, events: PassportEvent[]): string | null {
 
 const times = (title: string, n: number): string => (n === 1 ? title : `${title} ${n === 2 ? "twice" : `${n} times`}`);
 
-export function passHistory(events: PassportEvent[]): { lines: HistoryLine[]; olderReports: number } {
+/** `correctedAt`: a correction is no event, the pass only says when the last one was. */
+export function passHistory(events: PassportEvent[], correctedAt: number | null = null): { lines: HistoryLine[]; olderReports: number } {
   const newestFirst = [...events].sort((a, b) => b.ts - a.ts || b.id - a.id);
-  const lines: Array<HistoryLine & { count: number }> = [];
+  const lines: Array<HistoryLine & { count: number; ts: number }> = [];
   let reports = 0;
   for (const e of newestFirst) {
     const title = e.status === "failed" ? null : titleOf(e);
@@ -67,10 +68,14 @@ export function passHistory(events: PassportEvent[]): { lines: HistoryLine[]; ol
     const date = longDate(e.ts), note = noteOf(e, events);
     const same = e.type === EventType.SCAN ? lines.find((l) => l.date === date && l.title === title && l.note === note) : undefined;
     if (same) same.count++;
-    else lines.push({ key: String(e.id), date, title, note, count: 1 });
+    else lines.push({ key: String(e.id), date, title, note, count: 1, ts: e.ts });
+  }
+  if (correctedAt != null) {
+    const before = lines.findIndex((l) => l.ts <= correctedAt);
+    lines.splice(before < 0 ? lines.length : before, 0, { key: "corrected", date: longDate(correctedAt), title: "Details corrected", note: null, count: 1, ts: correctedAt });
   }
   return {
-    lines: lines.map(({ count, ...l }) => ({ ...l, title: times(l.title, count) })),
+    lines: lines.map(({ key, date, title, note, count }) => ({ key, date, title: times(title, count), note })),
     olderReports: Math.max(0, reports - MAX_REPORTS_SHOWN),
   };
 }

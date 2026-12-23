@@ -30,7 +30,9 @@ export interface PassportStats {
   onChainScanCount?: number;
 }
 export interface Passport {
-  serial: string; serialHash: Hex32; brand: string; name: string; batch: string;
+  serial: string; serialHash: Hex32; brand: string; name: string; batch: string | null;
+  /** null where nobody has entered it, absent on older verifiers */
+  concentration?: string | null; volumeMl?: number | null;
   asset: string | null; issuer: string | null; issuerLabel: string | null;
   grade: number; void: boolean; createdAt: number;
   seals: PassportSeal[]; sealStatus: "INTACT" | "NO_RESPONSE" | "OPENED";
@@ -38,6 +40,10 @@ export interface Passport {
   latest: PassportLatest | null; events: PassportEvent[];
   /** a sample without a real bottle behind it (absent on older verifiers) */
   example?: boolean;
+  /** made before FlaconVault began to seal bottles on the marketplace: every pass that came through Solana */
+  testPhase?: boolean;
+  /** when the details of the pass were last corrected */
+  correctedAt?: number | null;
 }
 export interface PassportListItem { serial: string; brand: string; name: string; grade: number; void: boolean; scanCount: number; lastEventTs: number | null }
 export interface Attester {

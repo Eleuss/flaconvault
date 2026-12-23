@@ -41,6 +41,9 @@ explorer links follow it).
    "Seal genuine" is said for 3 minutes. After that, also on a page left open, it says when the check was. A repeated or
    unknown link never leads to a pass. A pass that is closed never gets the green result, so there is no result while the
    pass can't be loaded: the page offers to load it again.
+4. A chip without a pass gets "This seal has no pass", and "Sealing not finished" while its bottle is being sealed. With
+   `STAFF_URL` set, both have a button for our staff that takes the tap to the marketplace, where the bottle is sealed
+   (`docs/sealing-api.md`).
 
 The tap is saved in FlaconVault's own database at that moment, and nothing waits for a network. `record` in the
 verifier's answer names the entry (`src/lib/public-record.ts`). New checks are copied to Solana only for passes that
@@ -56,7 +59,7 @@ The words live in `src/lib/seal-texts.ts` and `src/lib/seal-result.ts`, the line
 |---|---|
 | `/` | how to tap, for somebody who has no tap |
 | `/t` | the seal check, see above |
-| `/p/[serial]` | the bottle's pass: who sealed it and when, batch code, when its seal was last checked, its history. With the expert pages on, a pass can be compared with its copy on Solana under "How this record is kept" |
+| `/p/[serial]` | the bottle's pass: who sealed it and when, concentration, size, batch code, when its seal was last checked, its history. With the expert pages on, a pass can be compared with its copy on Solana under "How this record is kept" |
 | `/privacy` | what is stored where; the part about wallets and archives only with the expert pages on |
 | `/dev` | simulator console (only with `NEXT_PUBLIC_DEV_SIMULATOR=true`; `/dev?demo=1` / `?demo=0` switches demo mode for this browser; Reset + Seed asks for the verifier's `FV_ADMIN_TOKEN`, keeps it in page memory only, and is refused while the verifier has none set) |
 | `/dev/vision` | the card-reader lab (with the simulator or the expert pages on) |

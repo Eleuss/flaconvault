@@ -118,6 +118,7 @@ def test_two_taps_make_a_pass(desk, clock):
     p = desk.c.get(f"/api/passport/{done['serial']}").json()
     assert (p["brand"], p["name"], p["concentration"], p["volumeMl"], p["batch"]) == ("Creed", "Aventus", "EDP", 100, "C4224S01")
     assert (p["issuerLabel"], p["issuer"], p["asset"], p["void"], p["createdAt"]) == ("FlaconVault", None, None, False, clock[0])
+    assert (p["testPhase"], p["example"], desk.c.get("/api/passport/SN-2026-000001").json()["testPhase"]) == (False, False, True)
     assert [(s["kind"], s["dead"]) for s in p["seals"]] == [(1, False)]
     history = [(e["type"], e["status"], e["actorLabel"], e["txSig"]) for e in p["events"]]
     assert sorted(history) == [(t, "confirmed", "FlaconVault", None) for t in (0, 1, 2)]

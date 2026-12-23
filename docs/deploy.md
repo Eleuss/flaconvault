@@ -96,6 +96,7 @@ Read these before setting any variable.
 | `NEXT_PUBLIC_VERIFY_URL` | `https://verify.flaconvault.com` | |
 | `VERIFY_URL` | optional | server-side fetches; defaults to `NEXT_PUBLIC_VERIFY_URL` |
 | `NEXT_PUBLIC_CANONICAL_ORIGIN` | `https://app.flaconvault.com` | other hosts redirect here |
+| `STAFF_URL` | empty until bottles are sealed on the marketplace, then `https://flaconvault.com/staff/seal` | adds "Seal a bottle (staff only)" to the result of a seal without a pass, and "Carry on sealing (staff only)" while its bottle is being sealed ([`sealing-api.md`](sealing-api.md)). The page there asks everybody to sign in |
 | `NEXT_PUBLIC_SOLANA_RPC` | `https://api.devnet.solana.com` | |
 | `NEXT_PUBLIC_PROGRAM_ID` | `7dCr825ibTyE6Y5oPHP2RCmUi5qFPCaKdZmE9TYeAcWL` | |
 | `NEXT_PUBLIC_ESCROW_PROGRAM_ID` | `9vabByStbAqKH6sM6fuf8HhfGZbV3993Ncp3uZScexKL` | |

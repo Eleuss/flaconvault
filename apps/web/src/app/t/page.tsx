@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getHealth, getPassport, getTap, type Passport } from "@/lib/api";
-import { DEV_SIMULATOR, EXPERT_PAGES } from "@/lib/config";
+import { cn } from "@/lib/cn";
+import { DEV_SIMULATOR, EXPERT_PAGES, STAFF_URL } from "@/lib/config";
 import { conditionCheckHref, effectiveVerdict, passportHref } from "@/lib/format";
 import { CONTACT_URL, SEAL_EXPLAINED, SEAL_EXPLAINED_URL } from "@/lib/links";
 import { FRESH_S, NOT_RECOGNISED, sealResult, type SealResult } from "@/lib/seal-result";
-import { BUSY, FAILED, HOW_CHECKED, NOT_LOADED, NO_TAP, SAVED_TODAY, WHAT_IS_STORED, howChecked } from "@/lib/seal-texts";
+import { BUSY, FAILED, HOW_CHECKED, NOT_LOADED, NO_TAP, SAVED_TODAY, STAFF_GO_ON, STAFF_START, TAP_TWICE, WHAT_IS_STORED, howChecked } from "@/lib/seal-texts";
 import type { TapView } from "@/lib/verify-api";
 import { FreshUntil } from "@/components/fresh-until";
 import { LocalTime } from "@/components/local-time";
@@ -35,7 +36,7 @@ export default async function SealCheckPage({ searchParams }: { searchParams: Pr
     if (again) return <LoadAgain message={BUSY} href={`/t?${again}`} />;
   }
   if (error === "failed") return <ResultPage {...FAILED}><HowToTap /></ResultPage>;
-  if (error === "not_recognised") return <Result tap={null} result={NOT_RECOGNISED} conditionHref={null} />;
+  if (error === "not_recognised") return <Result tap={null} result={NOT_RECOGNISED} />;
 
   const tap = q("tap"), k = q("k");
   if (!tap) {
@@ -63,7 +64,7 @@ export default async function SealCheckPage({ searchParams }: { searchParams: Pr
   const result = sealResult({ tap: t, pass, nowS: Math.floor(Date.now() / 1000) });
   if (!result) return <LoadAgain message={NOT_LOADED} href={retry} />;
 
-  const show = (r: SealResult) => <Result tap={t} result={r} conditionHref={EXPERT_PAGES ? conditionCheckHref(t, tap, k) : null} />;
+  const show = (r: SealResult) => <Result tap={t} result={r} conditionHref={EXPERT_PAGES ? conditionCheckHref(t, tap, k) : null} staffHref={staffHref(tap, k)} />;
   const later = result.freshFor == null ? null : sealResult({ tap: t, pass, nowS: t.ts + FRESH_S + 1 });
   return (
     <>
@@ -73,12 +74,28 @@ export default async function SealCheckPage({ searchParams }: { searchParams: Pr
   );
 }
 
-function Result({ tap, result: r, conditionHref }: { tap: TapView | null; result: SealResult; conditionHref: string | null }) {
+/** Where our staff go on with a chip that has no pass. The page there takes the tap over, so it needs both values. */
+function staffHref(tap: string, k: string | undefined): string | null {
+  if (!STAFF_URL || !k) return null;
+  const url = new URL(STAFF_URL);
+  url.searchParams.set("tap", tap);
+  url.searchParams.set("k", k);
+  return url.href;
+}
+
+function Result({ tap, result: r, conditionHref = null, staffHref = null }: {
+  tap: TapView | null; result: SealResult; conditionHref?: string | null; staffHref?: string | null;
+}) {
   const href = r.leadsTo === "pass" && tap?.serial ? passportHref(tap.serial) : r.leadsTo === "contact" ? CONTACT_URL : SEAL_EXPLAINED_URL;
+  // while a bottle is being sealed, hardly anybody but the person who seals it sees this page
+  const goOn = r.state === "sealing" && staffHref !== null;
   return (
     <ResultPage state={r.state} text={r.text} facts={r.facts} title={r.state === "earlier" && tap ? <>Result from <LocalTime ts={tap.ts} /></> : r.title}>
-      <Link href={href} className="btn w-full">{r.button}</Link>
+      {goOn && <a href={staffHref} className="btn mb-3 w-full">{STAFF_GO_ON}</a>}
+      <Link href={href} className={cn(goOn ? "btn-outline" : "btn", "w-full")}>{r.button}</Link>
+      {r.state === "no_pass" && staffHref && <a href={staffHref} className="btn-outline mt-3 w-full">{STAFF_START}</a>}
       {conditionHref && r.state === "genuine" && <Link href={conditionHref} className="btn-outline mt-3 w-full">Check the bottle&apos;s condition</Link>}
+      {r.state === "genuine" && <p className="mt-4 text-sm text-muted">{TAP_TWICE}</p>}
       {r.saved && <p className="mt-4 text-sm text-muted">{SAVED_TODAY} <Link href="/privacy" className="link">{WHAT_IS_STORED}</Link></p>}
       <Fold title={HOW_CHECKED} className="mt-10">
         {/* an unrecognised link carries whatever number somebody typed into it */}

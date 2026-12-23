@@ -45,9 +45,12 @@ export interface TapResult { responds: boolean; uid: string; ctr?: number; ctrHe
 export interface Preview { verdict: string; counter: number | null; serial: string | null; serialHash: string | null; uidHash: string | null; sealKind: number | null; sealDead: boolean | null }
 /**
  * `uid` is only returned for UNREGISTERED taps (null otherwise). `record`: this tap's entry in the bottle's history (or
- * the one of the condition check that took the tap over), null without one.
+ * the one of the condition check that took the tap over), null without one. `sealing`: what has become of a chip that had no
+ * pass when it was tapped: "open" while it is being put on a bottle, "done" once it has a pass (absent on older verifiers).
  */
-export interface TapView extends Preview { tapId: number; ts: number; uid: string | null; message: string; record?: SavedRecord | null }
+export interface TapView extends Preview {
+  tapId: number; ts: number; uid: string | null; message: string; record?: SavedRecord | null; sealing?: "open" | "done" | null;
+}
 /**
  * /api/verify answer. For a VALID scan it also carries `resumeToken`: together with `eventId` it lets the wallet
  * app's browser fetch this signed scan again (GET /api/verify/{eventId}?token=…) while it is pending.
@@ -60,7 +63,7 @@ export type VerifyResult = VerifyResponse & {
 };
 /** GET /health. `build` is the deployed commit (when the platform reports it), `arweave` the archiving status. */
 export interface Health {
-  ok: boolean; keyId: number; pubkeyHex: string; simulator: boolean; programId: string | null;
+  ok: boolean; keyId: number; pubkeyHex: string; simulator: boolean; sealing?: boolean; programId: string | null;
   build?: string | null;
   arweave?: { enabled: boolean; ok: boolean | null; problem: string | null; lastErrorCode: string | null } | null;
   /** the verifier's cluster and relay status (no balances, no keys) */

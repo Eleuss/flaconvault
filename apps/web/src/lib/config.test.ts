@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { firstSet, parseCluster, resolveUrls } from "./config";
+import { firstSet, parseCluster, resolveUrls, webAddress } from "./config";
 
 /** KEY=VALUE lines of an env file, the way @next/env (dotenv) reads them: comments skipped, `KEY=` is an empty string. */
 function parseEnvFile(file: string): Record<string, string> {
@@ -45,6 +45,11 @@ test("apps/web/.env.example copied to .env.local gives absolute server-side URLs
     assert.match(base, /^https?:\/\//);
   }
   assert.equal(u.verifyUrl, "http://localhost:8787");
+});
+
+test("STAFF_URL: a web address, and nothing else becomes a link", () => {
+  for (const v of ["https://flaconvault.com/staff/seal", "http://localhost:3000/staff/seal"]) assert.equal(webAddress(` ${v} `), v);
+  for (const v of [undefined, "", "flaconvault.com/staff/seal", "/staff/seal", "javascript:alert(1)", "https://"]) assert.equal(webAddress(v), "", String(v));
 });
 
 test("NEXT_PUBLIC_SOLANA_CLUSTER: devnet, mainnet or localnet; unset, empty or anything else is devnet", () => {

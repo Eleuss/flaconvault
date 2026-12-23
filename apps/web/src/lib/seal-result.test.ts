@@ -90,6 +90,35 @@ test("a seal without a pass may get one later: an old page says when it had none
   assert.deepEqual(r.facts, [{ label: "Result then", value: "This seal had no pass" }]);
 });
 
+test("while a bottle is being sealed, its seal says nothing yet, and afterwards it asks for a new tap", () => {
+  const free = (o: Parameters<typeof tap>[0], nowS = TAPPED_AT + 4) => result({ tap: tap({ verdict: "UNREGISTERED", serial: null, record: null, ...o }), pass: null, nowS });
+  const open = free({ sealing: "open" });
+  assert.deepEqual([open.state, open.title, open.leadsTo, open.freshFor], ["sealing", "Sealing not finished", "contact", FRESH_S - 4]);
+  assert.match(open.text, /says nothing about the bottle\.$/);
+  // the page is still about its own tap: at that moment there was no pass
+  const old = free({ sealing: "open" }, daysLater(1));
+  assert.deepEqual([old.state, old.facts], ["earlier", [{ label: "Result then", value: "This seal had no pass" }]]);
+  for (const nowS of [TAPPED_AT + 4, daysLater(1)]) {
+    const done = free({ sealing: "done" }, nowS);
+    assert.deepEqual([done.state, done.title, done.facts, done.leadsTo, done.freshFor], ["pass_since", "This seal has a pass now", [], "explanation", null]);
+    assert.match(done.text, /^Hold your phone to the seal again/);
+  }
+  for (const sealing of [null, undefined]) assert.equal(free({ sealing }).state, "no_pass", "the older service doesn't say");
+});
+
+test("size and concentration stand next to the name, so the bottle in the hand can be compared", () => {
+  const on = (o: Parameters<typeof pass>[0]) => fact(result({ pass: pass({ brand: "Creed", name: "Aventus", ...o }) }), "Belongs on");
+  assert.equal(on({ concentration: "EDP", volumeMl: 100 }), "Creed, Aventus, EDP, 100 ml");
+  assert.equal(on({ concentration: null, volumeMl: 50 }), "Creed, Aventus, 50 ml");
+  assert.equal(on({ concentration: null, volumeMl: null }), "Creed, Aventus");
+});
+
+test("a pass from the test phase says so wherever its seal is called genuine", () => {
+  const said = (o: Parameters<typeof pass>[0], nowS = TAPPED_AT + 4) => /This pass is from our test phase\.$/.test(result({ pass: pass(o), nowS }).text);
+  assert.deepEqual([said({ testPhase: true }), said({ testPhase: true }, daysLater(3))], [true, true]);
+  assert.deepEqual([said({ testPhase: false }), said({})], [false, false]);
+});
+
 test("no green result while the pass is unknown: it may be closed", () => {
   for (const nowS of [TAPPED_AT + 4, daysLater(3)]) assert.equal(sealResult({ tap: tap(), pass: null, nowS }), null);
   // a seal out of use is out of use whatever its pass says; only the names are missing then

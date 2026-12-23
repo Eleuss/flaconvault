@@ -74,10 +74,9 @@ export function DevConsole() {
     try { h = await api<Health>("/health"); } catch (e) { setHealth(null); setError(friendly(e)); return; }
     setHealth(h);
     if (!h.simulator) return; // /api/dev/* only exists with FV_DEV_SIMULATOR=true
-    try {
-      const [t, p] = await Promise.all([api<SimTag[]>("/api/dev/tags"), api<PassportListItem[]>("/api/passports")]);
-      setTags(t); setPassports(p); setError(null);
-    } catch (e) { setError(friendly(e)); }
+    try { setTags(await api<SimTag[]>("/api/dev/tags")); setError(null); } catch (e) { setError(friendly(e)); return; }
+    // the list exists only with FV_EXPERT_API; without it a new chip just can't be put on a pass here
+    setPassports(await api<PassportListItem[]>("/api/passports").catch(() => []));
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
 

@@ -332,7 +332,7 @@ Other codes the web maps: 403 `not_partner` (`/api/verify`), 422 `purpose_invali
 { "serial": "SN-2026-000001", "serialHash": "0x…", "brand": "Roja Parfums", "name": "Haute Luxe", "batch": "4A12",
   "asset": "<pubkey|null>", "issuer": "<pubkey|null>", "issuerLabel": "Parfümerie X, Düsseldorf",
   "concentration": "EDP", "volumeMl": 50, "correctedAt": null,
-  "grade": 0, "void": false, "createdAt": 1789459200, "example": true,
+  "grade": 0, "void": false, "createdAt": 1789459200, "example": true, "testPhase": true,
   "seals": [ { "uidHash": "0x…", "kind": 1, "lastCounter": 14, "dead": false, "attachedAt": 1789459500 } ],
   "sealStatus": "INTACT | NO_RESPONSE | OPENED",
   "stats": { "scanCount": 14, "attesterCount": 3, "certifiedCount": 1, "onChainScanCount": 9, "counter": 14 },
@@ -345,7 +345,8 @@ Other codes the web maps: 403 `not_partner` (`/api/verify`), 422 `purpose_invali
 
 `example` marks the sample and test passes that exist in the live database (a fixed list, `EXAMPLE_SERIALS` in
 `fv/views.py`); it is `false` for every other pass. `concentration`, `volumeMl` and `batch` are `null` where nobody has
-entered them. `correctedAt` is the time when the details of a pass made by sealing were last corrected.
+entered them. `correctedAt` is the time when the details of a pass made by sealing were last corrected. `testPhase` marks
+the passes from before that: every one that came through Solana.
 
 Each SCAN event also carries `scanBy` — `"VISITOR"` (a public-record visitor scan, a Tier-0 sighting, a v1 scan whose
 verified attester is not a registry partner), `"HOLDER"`, `"PARTNER"` (a public-record partner scan, a v1 scan by a

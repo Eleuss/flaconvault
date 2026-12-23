@@ -8,10 +8,10 @@ The marketplace calls, the verifier answers. Always `POST`, always JSON, always 
 
 A signed request alone makes no pass. It also takes two taps of the new seal.
 
-1. The person puts the seal on the bottle and holds a phone to it. The tap page says "This seal has no pass", and its address carries the number of the tap (`tap`) and a one-time token (`k`). The page hands both to the marketplace.
+1. The person puts the seal on the bottle and holds a phone to it. The tap page says "This seal has no pass". Its address carries the number of the tap (`tap`) and a one-time token (`k`), and "Seal a bottle (staff only)" hands both to the marketplace (`STAFF_URL`).
 2. `look` tells what this tap is good for, and changes nothing. `start` reserves the chip for half an hour and uses the tap up. Nothing about the bottle is sent yet.
 3. On the marketplace the person takes the photo and fills in the form.
-4. They hold the phone to the seal again. The tap page now says "Sealing not finished", and hands over the new tap.
+4. They hold the phone to the seal again. The tap page now says "Sealing not finished", and "Carry on sealing (staff only)" hands over the new tap.
 5. The marketplace shows everything once more. When the person confirms, `finish` sends exactly that. Pass, seal and history are written together, or not at all.
 
 A tap may be at most 5 minutes old when it is used, and works once. The second one has to come from the same chip, with a higher counter than any the verifier had seen when the sealing started.

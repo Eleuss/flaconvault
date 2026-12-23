@@ -204,7 +204,7 @@ def passport_view(conn, serial: str) -> dict | None:
         "asset": p["asset"], "issuer": p["issuer"], "issuerLabel": p["issuer_label"],
         "grade": Grade.VOID if p["void"] else p["grade"], "void": bool(p["void"]), "createdAt": p["created_at"],
         "correctedAt": corrected_at(conn, serial),
-        "example": p["serial"] in EXAMPLE_SERIALS,
+        "example": p["serial"] in EXAMPLE_SERIALS, "testPhase": p["origin"] == ORIGIN_CHAIN,
         "seals": [seal_view(s) for s in seals],
         "sealStatus": seal_status,
         "stats": {**stats, "counter": counter},

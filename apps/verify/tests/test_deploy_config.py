@@ -95,3 +95,15 @@ def test_image_runs_as_an_unprivileged_user():
 def test_railway_healthcheck():
     cfg = json.loads((REPO / "railway.json").read_text(encoding="utf-8"))
     assert cfg["build"]["dockerfilePath"] == "Dockerfile.verify" and cfg["deploy"]["healthcheckPath"] == "/health"
+
+
+def test_the_rollout_stores_what_railway_json_says():
+    """Railway reads railway.json only until 2027-01-01. The roll-out stores the same on the service: the Dockerfile as a
+    service variable, the rest as settings."""
+    cfg = json.loads((REPO / "railway.json").read_text(encoding="utf-8"))
+    rollout = (REPO / "scripts" / "p1-rollout.sh").read_text(encoding="utf-8")
+    assert re.findall(r"RAILWAY_DOCKERFILE_PATH=(\S+)", rollout) == [cfg["build"]["dockerfilePath"]]
+    assert (REPO / cfg["build"]["dockerfilePath"]).is_file()
+    assert set(cfg["build"]) == {"builder", "dockerfilePath"} and cfg["build"]["builder"] == "DOCKERFILE"
+    stored = re.findall(r"^SERVICE_SETTINGS='(.+)'$", rollout, re.M)
+    assert len(stored) == 1 and json.loads(stored[0]) == cfg["deploy"]

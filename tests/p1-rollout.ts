@@ -26,6 +26,8 @@ const TOOLS = ["railway", "vercel", "gh", "solana", "solana-keygen", "anchor", "
 const OLD_BUILD = "8fc705b".padEnd(40, "0");
 const KEY2_PUB = "ab".repeat(32);
 const OTHER_PUB = "Other1111111111111111111111111111111111111";
+const SERVICE_ID = "5e41c1ce-0000-4000-8000-0000000000a1";
+const ENVIRONMENT_ID = "e4714044-0000-4000-8000-0000000000b2";
 
 // Recognisable fake secrets: none of them may ever show up in the script's output or on a command line.
 const SECRETS: Record<string, string> = {
@@ -105,7 +107,9 @@ function makeWorld(edit?: (s: any) => void): World {
     build: { escrow: { size: 5000, tag: "p1" }, flacon: { size: 16000, tag: "p1" } },
     registry: { authority: "wallet", keys: [{ id: 1, pub: "0f".repeat(32), from: 0, to: 1792176384 }, { id: 2, pub: KEY2_PUB, from: 0, to: 0 }] },
     holderConfig: null, passports: 7, holdings: 0, buffers: [],
-    vars: { ...SECRETS, FV_SERVER_KEY_ID: "2", FV_PROGRAM_ID: FLACON, FV_KEY_MODE: "sdmbackend", FV_BUILD_SHA: OLD_BUILD, FV_RELAY_ENABLED: "false" },
+    vars: { ...SECRETS, FV_SERVER_KEY_ID: "2", FV_PROGRAM_ID: FLACON, FV_KEY_MODE: "sdmbackend", FV_BUILD_SHA: OLD_BUILD, FV_RELAY_ENABLED: "false",
+      RAILWAY_SERVICE_ID: SERVICE_ID, RAILWAY_ENVIRONMENT_ID: ENVIRONMENT_ID },
+    service: {},   // the settings stored on Railway's service
     seedPubs: { [SECRETS.FV_SERVER_ED25519_SEED]: KEY2_PUB },
     verifier: { build: OLD_BUILD, keyId: 2, pubkeyHex: KEY2_PUB, relayEnabled: false, relayerPub: null, cluster: "devnet", programId: FLACON, p1: false, down: false, deploys: 0 },
     railway: { loggedIn: true }, web: { deploys: 0, code: 200 },
@@ -179,7 +183,7 @@ function run(w: World, args: string[], o: { input?: string; cwd?: string; env?: 
 }
 
 // Calls that change something remote (Railway or its rehearsal stand-in, Vercel, GitHub, the chain) or create a key.
-const REMOTE_WRITES = [/^railway(-standin)? variable set /, /^railway up /, /^vercel --cwd /, /^solana program (extend|close) /, /^solana transfer /,
+const REMOTE_WRITES = [/^railway(-standin)? variable set /, /^railway(-standin)? api /, /^railway up /, /^vercel --cwd /, /^solana program (extend|close) /, /^solana transfer /,
   /^anchor upgrade /, /^npx tsx scripts\/holder-config\.ts init /, /^npx tsx scripts\/init-holdings\.ts$/,
   /^npx tsx scripts\/server-key\.ts (add|revoke) /, /^gh workflow run /, /^solana-keygen new /];
 const writes = (calls: string[]) => calls.filter((c) => REMOTE_WRITES.some((re) => re.test(c)));
@@ -309,33 +313,59 @@ function markChained(w: World) {
     expectNoSecrets(w, r);
   });
 
-  it("deploy: FV_BUILD_SHA, railway up and /health first, then the git-archive export with the .vercel link; a re-run skips the upload", async () => {
+  it("deploy: FV_BUILD_SHA, Dockerfile and settings, railway up and /health first, then the git-archive export with the .vercel link; a re-run skips the upload", async () => {
     const w = makeWorld();
     const r = await run(w, ["deploy"]);
     expect(r.code, r.out).to.equal(0);
     const c = r.calls;
-    const setSha = at(c, new RegExp(`^railway variable set FV_BUILD_SHA=${w.sha} --service verify --skip-deploys$`));
+    const setSha = at(c, new RegExp(`^railway variable set FV_BUILD_SHA=${w.sha} RAILWAY_DOCKERFILE_PATH=Dockerfile\\.verify --service verify --skip-deploys$`));
+    const settings = at(c, /^railway api /);
     const up = at(c, /^railway up --service verify --detach --ci$/);
     const web = at(c, /^vercel --cwd \S+\/flaconvault --prod --yes$/);
     expect(at(c, /^gh run list --workflow ci\.yml --commit /)).to.be.greaterThan(-1).and.lessThan(setSha);
     expect(at(c, /^railway variable list --service verify --json$/)).to.be.lessThan(setSha);
-    expect(setSha).to.be.greaterThan(-1).and.lessThan(up);
+    expect(setSha).to.be.greaterThan(-1).and.lessThan(settings);
+    expect(settings).to.be.lessThan(up);
     expect(up).to.be.lessThan(web);
+    expect(count(c, /^railway api /)).to.equal(1);
+    expect(c[settings]).to.include(`"serviceId":"${SERVICE_ID}","environmentId":"${ENVIRONMENT_ID}"`);
     expect(count(c, /^vercel --cwd/)).to.equal(1);
     const s = readState(w);
     expect(s.verifier.build).to.equal(w.sha);
     expect(s.verifier.relayEnabled).to.equal(false);
+    expect(s.service).to.deep.equal({ healthcheckPath: "/health", healthcheckTimeout: 120, restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 5 });
     expect(s.web.deploys).to.equal(1);
-    expect(r.out).to.match(/Verifier läuft mit [0-9a-f]{7}, Relay aus/).and.to.match(/Für einen neuen Stand war das alles/);
+    expect(r.out).to.match(/Verifier läuft mit [0-9a-f]{7}, Relay aus/).and.to.match(/Für einen neuen Stand war das alles/)
+      .and.not.to.match(/nicht gespeichert/);
     expect(fs.existsSync(path.join(w.home, "flaconvault-rollout/deployed", w.sha))).to.equal(true);
     expectNoSecrets(w, r);
 
     const again = await run(w, ["deploy"]);
     expect(again.code, again.out).to.equal(0);
     expect(again.out).to.match(/läuft schon mit [0-9a-f]{7}, wird übersprungen/);
-    expect(count(again.calls, /^railway (up|variable set)/)).to.equal(0);
+    expect(count(again.calls, /^railway (up|variable set|api)/)).to.equal(0);
     expect(count(again.calls, /^vercel --cwd/)).to.equal(1);
     expectNoSecrets(w, again);
+  });
+
+  it("deploy goes through and says so when Railway does not take the settings; without the service's ids it does not ask", async () => {
+    const cases: Array<{ name: string; asks: number; prep: (s: any) => void }> = [
+      { name: "refused", asks: 1, prep: (s) => { s.railway.apiFails = true; } },
+      { name: "no ids", asks: 0, prep: (s) => { delete s.vars.RAILWAY_SERVICE_ID; } },
+      { name: "not an id", asks: 0, prep: (s) => { s.vars.RAILWAY_ENVIRONMENT_ID = '","input":{"region":"x"},"a":"'; } },
+    ];
+    for (const c of cases) {
+      const w = makeWorld(c.prep);
+      const r = await run(w, ["deploy"]);
+      expect(r.code, `${c.name}: ${r.out}`).to.equal(0);
+      expect(count(r.calls, /^railway api /), c.name).to.equal(c.asks);
+      const s = readState(w);
+      expect(s.service, c.name).to.deep.equal({});
+      expect(s.verifier.build, c.name).to.equal(w.sha);
+      expect(s.web.deploys, c.name).to.equal(1);
+      expect(r.out.split("== Fertig ==")[1], c.name).to.match(/! Railway hat die Einstellungen des Verifiers nicht gespeichert/).and.to.match(/läuft trotzdem/);
+      expectNoSecrets(w, r);
+    }
   });
 
   it("chain refuses before any transaction: verifier not on this commit, wrong wallet, other registry authority, too little SOL, dirty tree", async () => {
@@ -892,11 +922,16 @@ function markChained(w: World) {
     const deploy = fs.readFileSync(path.join(ROOT, "docs/deploy.md"), "utf8");
     const devnet = fs.readFileSync(path.join(ROOT, "docs/devnet.md"), "utf8");
     for (const cmd of ['git archive "$SHA" | tar -x -C "$D"', 'cp -R .vercel "$D/"', 'vercel --cwd "$D" --prod --yes',
-      'railway variable set FV_BUILD_SHA="$SHA" --service verify --skip-deploys', "railway up --service verify --detach --ci",
+      'railway variable set FV_BUILD_SHA="$SHA" RAILWAY_DOCKERFILE_PATH=Dockerfile.verify --service verify --skip-deploys', "railway up --service verify --detach --ci",
       "--simulator false --wait-for-build --timeout"]) {
       expect(script, `script: ${cmd}`).to.include(cmd);
       expect(deploy, `deploy.md: ${cmd}`).to.include(cmd);
     }
+    // Railway: only calls that cannot remove a service or its volume, none that manages the whole project (railway config)
+    const code = script.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+    const used = [...code.matchAll(/(?:\brailway|"\$RAILWAY") ([a-z]+)/g)].map((m) => m[1]).filter((x) => x !== "vercel");   // `need railway vercel …`
+    expect([...new Set(used)].sort()).to.deep.equal(["api", "login", "logs", "up", "variable", "whoami"]);
+    expect(code.match(/mutation \w+/g)).to.deep.equal(["mutation serviceInstanceUpdate"]);
     expect(script).to.match(/EXTEND_HEADROOM=4096/);
     expect(devnet).to.include("$((NEW - OLD + 4096))");
     for (const cmd of ["scripts/holder-config.ts init", "scripts/init-holdings.ts --dry-run", "scripts/server-key.ts add", "scripts/server-key.ts revoke"]) {

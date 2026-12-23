@@ -86,7 +86,8 @@ def decrypt(copy: Path, key_file: Path, to: Path) -> None:
 def restore(copy: Path, key_file: Path, to: Path) -> dict:
     """
     Makes a database of the copy. Every seal gets `recheck`: links that were opened after the copy was made would otherwise
-    count as new taps, so the first tap of each seal only sets its counter.
+    count as new taps, so the first tap of each seal only sets its counter. `sealed` counts the passes the marketplace has in
+    its list too; examples and older passes are only in `passports`.
     """
     try:
         data = gzip.decompress(_opened(copy, key_file))
@@ -94,15 +95,21 @@ def restore(copy: Path, key_file: Path, to: Path) -> dict:
         data = b""
     if not data.startswith(b"SQLite format 3\0"):              # the marketplace's files are in the same storage
         raise SystemExit(f"{copy} is not a copy of the service's database, so nothing was written")
-    with _new(to) as f:
-        f.write(data)
-    backup.check(to)
-    db = Database(to)
-    db.init()                                                  # an older copy gets the columns of today
-    with closing(db.connect()) as conn:
-        conn.execute("UPDATE seals SET recheck=1")
-        count = lambda table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: E731
-        return {"made_at": made_at(conn), **{t: count(t) for t in ("passports", "seals", "events", "taps")}}
+    f = _new(to)
+    try:
+        with f:
+            f.write(data)
+        backup.check(to)
+        db = Database(to)
+        db.init()                                              # an older copy gets the columns of today
+        with closing(db.connect()) as conn:
+            conn.execute("UPDATE seals SET recheck=1")
+            count = lambda rows: conn.execute(f"SELECT COUNT(*) FROM {rows}").fetchone()[0]  # noqa: E731
+            return {"made_at": made_at(conn), "sealed": count("sealings WHERE state='done'"),
+                    **{t: count(t) for t in ("passports", "seals", "events", "taps")}}
+    except BaseException:                                      # a file that stays would keep the right copy from its place
+        to.unlink()
+        raise
 
 
 def made_at(conn) -> int:
@@ -269,7 +276,7 @@ def main(argv: list[str]) -> int:
     if args.what == "restore":
         r = restore(args.copy, args.key, args.to)
         print(f"{args.to}: the copy of {utc(r['made_at'])}, {(now() - r['made_at']) // 3600} hours old")
-        print(f"{r['passports']} passes, {r['seals']} seals, {r['events']} entries, {r['taps']} taps")
+        print(f"sealed bottles: {r['sealed']} (passes in all: {r['passports']}, seals: {r['seals']}, entries: {r['events']}, taps: {r['taps']})")
         return 0
     if not Path(args.db).is_file():
         ap.error(f"{args.db} is not there")

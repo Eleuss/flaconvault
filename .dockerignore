@@ -10,6 +10,9 @@ tests
 migrations
 apps/verify/.venv
 apps/verify/data
+apps/verify/flaconvault-*
+apps/verify/*.db*
+**/*.age
 apps/verify/.env
 apps/verify/.env.example
 docs/card

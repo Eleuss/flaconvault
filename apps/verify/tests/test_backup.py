@@ -4,6 +4,8 @@ import gzip
 import json
 import re
 import shutil
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import httpx
@@ -185,7 +187,6 @@ def test_the_key_for_the_storage_keeps_its_last_character(tmp_path):
 
 def test_the_usual_tools_open_a_copy(shop, storage, tmp_path, key):
     """Either key does, and nothing of this service is needed: age, gunzip, sqlite3."""
-    import sqlite3
     serial = shop.seal(shop.chip())
     shop.backup()
     for who in (OFFICE, HOME):
@@ -257,6 +258,7 @@ def test_a_copy_of_the_marketplace_opens_here(tmp_path):
 
 
 def test_restore_never_writes_over_a_file_and_needs_the_right_key(shop, storage, tmp_path, key, capsys):
+    shop.seal(shop.chip())
     shop.backup()
     copy, to = copied(storage, tmp_path), tmp_path / "there.db"
     to.write_text("something")
@@ -277,8 +279,15 @@ def test_restore_never_writes_over_a_file_and_needs_the_right_key(shop, storage,
         with pytest.raises(SystemExit, match="is not a copy of the service's database, so nothing was written"):
             fv.repair.main(["restore", str(other), "--key", str(key), "--to", str(tmp_path / "new.db")])
         assert not (tmp_path / "new.db").exists(), "so the same command works with the right file"
+    # A database, but not one that fv.backup has copied: it is looked into, and then it goes again.
+    with closing(sqlite3.connect(tmp_path / "strange.db")) as strange:
+        strange.execute("CREATE TABLE notes (text)")
+    other.write_bytes(pyrage.encrypt(gzip.compress((tmp_path / "strange.db").read_bytes()), [HOME.to_public()]))
+    with pytest.raises(SystemExit, match="doesn't come from a copy of fv.backup"):
+        fv.repair.main(["restore", str(other), "--key", str(key), "--to", str(tmp_path / "new.db")])
+    assert not list(tmp_path.glob("new.db*"))
     assert fv.repair.main(["restore", str(copy), "--key", str(key), "--to", str(tmp_path / "new.db")]) == 0
-    assert "3 passes" in capsys.readouterr().out
+    assert "\nsealed bottles: 1 (passes in all: 4, " in capsys.readouterr().out, "the three examples aren't in the marketplace's list"
 
 
 # ---------- what the copy doesn't know yet ----------

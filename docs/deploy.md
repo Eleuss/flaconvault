@@ -150,7 +150,7 @@ A copy that fails stops nothing. `railway logs` says why, the next attempt comes
 ### When the database is lost
 
 1. Empty `FV_MARKET_KEYS`, so that nothing is sealed meanwhile. Step 7 makes a new key.
-2. On the storage's web page, take the newest copy from before the loss whose time of upload fits the time in its name. A service that starts without its database makes an empty one and sends copies of that too, from the first minute on. `restore` says how many passes a copy holds: compare that with the number in the marketplace's list. Look at hidden files and older versions too: somebody with this server's key could have hidden a copy or added a false one, but couldn't have changed or deleted any.
+2. On the storage's web page, take the newest copy from before the loss whose time of upload fits the time in its name. A service that starts without its database makes an empty one and sends copies of that too, from the first minute on. `restore` says how many sealed bottles a copy holds, and the marketplace's list (step 4) how many there should be. Look at hidden files and older versions too: somebody with this server's key could have hidden a copy or added a false one, but couldn't have changed or deleted any.
 3. On a computer, in `apps/verify`, make a database of it. This prints how old the copy is and what is in it.
 
    ```bash
@@ -321,7 +321,7 @@ The verifier goes first, so the new web app goes live in front of the verifier o
 1. Merge the branch into `main`, push it and wait until CI is green for that commit. Then, from a clean checkout of `main`, `zsh scripts/p1-rollout.sh deploy --dry-run`. While the relay is still on, it stops at "Das Relay ist auf Railway schon an", which step 2 settles. Settle any other stop now: nothing on the live service has changed yet.
 2. `railway variable set FV_RELAY_ENABLED=false --service verify`: no tap is copied to Solana any more. Copies already queued run out within ten minutes. Until the new verifier is up, the old web app says "Not saved to the public record this time" after a tap. The tap is saved all the same. Start step 3 right away.
 3. `zsh scripts/p1-rollout.sh deploy`: verifier, then web app. For the minutes in between, the old web app runs in front of the new verifier. It then shows no line about saving after a tap, although the tap is saved, and a condition check can't be started there.
-4. The marketplace (its own repository) right after. Its privacy page and the one here say that checks are no longer copied to Solana, which is true from step 2 on. If the release moves to another month, change it in the documents (`grep -rnE "De[cz]ember 2026" README.md docs`).
+4. The marketplace (its own repository) right after. If its `main` has sealing already, only with the script named below: that version needs new tables. Its privacy page and the one here say that checks are no longer copied to Solana, which is true from step 2 on. If the release moves to another month, change it in the documents (`grep -rnE "De[cz]ember 2026" README.md docs`).
 5. The checks under [After both are up](#after-both-are-up). `NEXT_PUBLIC_EXPERT_PAGES` stays unset on Vercel.
 
 On its first start the verifier adds the column `passports.chain_copy` and replaces the invented shop "Parfümerie X, Düsseldorf" by "FlaconVault" on the passes that were created with it.
@@ -329,7 +329,7 @@ On its first start the verifier adds the column `passports.chain_copy` and repla
 **The release with sealing, in this order.** Everything stays off until it is switched on, and nothing here needs a blockchain. The marketplace's repository has a script that does these steps one by one and asks before each.
 
 1. `zsh scripts/p1-rollout.sh deploy`, as above. On its first start the verifier adds the columns and tables of sealing. Without `FV_MARKET_KEYS` and `STAFF_URL` a visitor sees no difference, and `/api/sealing/…` answers 503 `sealing_off`.
-2. The marketplace's new version. Without its key it says that sealing is off.
+2. The marketplace's new version, after its new tables. Without its key it says that sealing is off.
 3. The [backup](#backup), up to its first copy and one restore. Not later than the first bottle.
 4. `FV_MASTER_KEYS` with the key the stickers for bottles are written with, before step 5: only the newest key can seal. `GET /health` shows its number as `chipKey`.
 5. `FV_MARKET_KEYS` with the marketplace's public key, then the private one there. `GET /health` shows the numbers as `marketKeys`.

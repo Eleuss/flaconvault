@@ -94,10 +94,15 @@ test("report_limited does not claim an open report: it can also be the per-conne
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../../../..");
 
+/** Their codes go to the marketplace, which has its own words for them (docs/sealing-api.md). This app never sees one. */
+const FOR_THE_MARKETPLACE = ["market.py", "routes_sealing.py", "sealing.py"];
+
 test("every machine code the verifier raises has a readable message (drift guard over apps/verify/fv)", () => {
   const dir = resolve(repo, "apps/verify/fv");
   const raised = new Set<string>();
-  for (const f of readdirSync(dir).filter((n) => n.endsWith(".py"))) {
+  const files = readdirSync(dir).filter((n) => n.endsWith(".py"));
+  for (const f of FOR_THE_MARKETPLACE) assert.ok(files.includes(f), f);
+  for (const f of files.filter((n) => !FOR_THE_MARKETPLACE.includes(n))) {
     const src = readFileSync(resolve(dir, f), "utf8");
     // Array.from: the web tsconfig has no ES2015 target, so iterators are not iterable for the type checker
     Array.from(src.matchAll(/(?:HTTPException|TxRejected)\(\s*\d{3},\s*"([a-z][a-z0-9_]*)"/g)).forEach((m) => raised.add(m[1]));

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import {
-  ChevronDown, Clock, CloudOff, History, Loader2, SearchX, ShieldAlert, ShieldCheck, ShieldOff, ShieldQuestion, ShieldX, Smartphone,
-  type LucideIcon,
+  ChevronDown, Clock, CloudOff, History, Loader2, SearchX, ShieldAlert, ShieldCheck, ShieldEllipsis, ShieldOff, ShieldQuestion, ShieldX,
+  Smartphone, type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { HOW_TO_TAP, type Fact, type Message, type PageState } from "@/lib/seal-texts";
@@ -12,6 +12,8 @@ const LOOK: Record<PageState, [LucideIcon, string]> = {
   closed: [ShieldAlert, "bg-warn-tint text-warn"],
   not_new: [History, "bg-warn-tint text-warn"],
   no_pass: [ShieldQuestion, "bg-warn-tint text-warn"],
+  sealing: [ShieldEllipsis, "bg-warn-tint text-warn"],
+  pass_since: [Smartphone, "bg-none-tint text-none"],
   dead: [ShieldOff, "bg-bad-tint text-bad"],
   not_recognised: [ShieldX, "bg-bad-tint text-bad"],
   earlier: [Clock, "bg-none-tint text-none"],

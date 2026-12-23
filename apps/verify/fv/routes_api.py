@@ -1,4 +1,7 @@
-"""/health, /api/session, /api/preview, /api/verify, /api/media, /api/events, /api/passport(s), /api/attester."""
+"""
+Public: /health, /api/passport/{serial}. Only with FV_EXPERT_API (`expert`, for the partner and wallet pages): /api/session,
+/api/preview, /api/verify, /api/media, /api/events, /api/passports, /api/attester.
+"""
 from __future__ import annotations
 
 import json
@@ -13,14 +16,14 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from fv import arweave, media_store, proof, record, relayer, tickets, txverify
+from fv import arweave, backup, media_store, proof, record, relayer, tickets, txverify
 from fv.chain import RpcError, pda_holding, pda_passport, pda_scan, pda_seal
 from fv.config import Settings
-from fv.db import (ORDER_DISPUTE, ORDER_RELEASED, consume_nonce, event_actors, find_event, get_attester, get_event, get_media,
-                   get_nonce, get_passport, get_seal_by_hash, get_seal_by_uid, insert_event, insert_nonce, insert_tap_random_id,
-                   list_passports_confirmed, mark_seal_dead, now, open_seal_dead_report, purge_nonces, record_escrow_outcome,
-                   reserve_nonce_media, seals_for, set_event_resume_hash, update_event_payload, upsert_attester,
-                   upsert_passport, upsert_seal, void_passport, transaction)
+from fv.db import (ORDER_DISPUTE, ORDER_RELEASED, ORIGIN_OWN, consume_nonce, event_actors, find_event, get_attester,
+                   get_event, get_media, get_nonce, get_passport, get_seal_by_hash, get_seal_by_uid, insert_event, insert_nonce,
+                   insert_tap_random_id, list_passports_confirmed, mark_seal_dead, now, open_seal_dead_report, purge_nonces,
+                   record_escrow_outcome, reserve_nonce_media, seals_for, set_event_resume_hash, update_event_payload,
+                   upsert_attester, upsert_passport, upsert_seal, void_passport, transaction)
 from fv.deps import get_conn, get_rpc, get_settings
 from fv.enums import (ActorKind, EventType, Grade, Indicator, NONCE_INVALID, NO_RESPONSE, Purpose, REPLAY, Role, SEAL_KIND_NAMES,
                       SealKind, Tamper, Tier, VALID)
@@ -33,6 +36,7 @@ from fv.views import attester_view, clean_text, event_view, passport_list_view, 
 
 log = logging.getLogger("fv.api")
 router = APIRouter()
+expert = APIRouter()                   # fv.main leaves these routes out unless FV_EXPERT_API is on: they are then not there
 
 Platform = Literal["ANDROID_WEB", "IOS_WEB", "DESKTOP_WEB", "SIMULATOR"]
 MAX_ID = 2**63 - 1                     # SQLite INTEGER range: larger ids would be a 500 instead of a 404/422
@@ -145,15 +149,22 @@ class EventBody(BaseModel):
 
 @router.get("/health")
 def health(request: Request, conn=Depends(get_conn), settings: Settings = Depends(get_settings)):
-    """Liveness and status flags (no balances, no keys). Answers while the relay is off: the web's TapGate needs it."""
-    return {"ok": True, "keyId": settings.server_key_id, "pubkeyHex": proof.public_key(settings.server_seed).hex(),
-            "simulator": settings.dev_simulator, "programId": settings.program_id or None,
+    """Liveness and status flags (no balances, no keys). Answers while the relay is off: the web's TapGate needs it.
+
+    `ok` false: this service would call our own seals forged (`wrongChipKeys`, fv.service.wrong_chip_keys). The web then sends
+    it no tap and says that the check isn't available. `chipKey`: the number of the key a new seal has to have.
+    `marketKeys`: the numbers of the keys the marketplace may sign with; without one, sealing is off."""
+    wrong = getattr(request.app.state, "wrong_chip_keys", [])
+    return {"ok": not wrong, "wrongChipKeys": wrong, "chipKey": max(settings.chip_keys),
+            "keyId": settings.server_key_id, "pubkeyHex": proof.public_key(settings.server_seed).hex(), "simulator": settings.dev_simulator,
+            "sealing": bool(settings.market_public_keys), "marketKeys": sorted(settings.market_public_keys), "backup": backup.health(conn, settings),
+            "programId": settings.program_id or None,
             "build": getattr(settings, "build_sha", "") or None, "arweave": arweave.health(settings),
             "cluster": settings.cluster,
             "relay": relayer.relay_health(conn, settings, getattr(request.app.state, "relay", None))}
 
 
-@router.post("/api/session", dependencies=[Depends(rate_limit)])
+@expert.post("/api/session", dependencies=[Depends(rate_limit)])
 def session(conn=Depends(get_conn), settings: Settings = Depends(get_settings)):
     ts = now()
     nonce = os.urandom(32).hex()
@@ -177,7 +188,7 @@ def _tap_fields(chk) -> dict:
     }
 
 
-@router.post("/api/preview", dependencies=[Depends(rate_limit)])
+@expert.post("/api/preview", dependencies=[Depends(rate_limit)])
 def preview(body: PreviewBody, conn=Depends(get_conn), settings: Settings = Depends(get_settings)):
     chk = check_tap(conn, settings, body.uid, body.ctr, body.cmac, consume=False, picc_data=body.piccData, enc=body.enc)
     out = _tap_fields(chk)
@@ -224,8 +235,11 @@ def _is_relay(ev: dict | None) -> bool:
 
 
 def held_in_account(conn, settings: Settings, serial: str) -> bool:
-    """Passport.asset == its Holding PDA: the pass is held in a FlaconVault account (the Core-asset rule does not apply)."""
+    """No wallet holds this pass: it is one of our own, or Passport.asset == its Holding PDA (the Core-asset rule does not
+    apply)."""
     p = get_passport(conn, serial)
+    if p and p["origin"] == ORIGIN_OWN:
+        return True
     if not p or not p.get("asset"):
         return False
     passport = pda_passport(settings.v2_program_id, proof.serial_hash(serial))
@@ -243,7 +257,7 @@ class _Refused(Exception):
 RELAY_PURPOSES = ("CHECK", "LIST", "SHIP", "RECEIPT", "CLAIM", "BIRTH")
 
 
-@router.post("/api/verify", dependencies=[Depends(rate_limit)])
+@expert.post("/api/verify", dependencies=[Depends(rate_limit)])
 def verify(body: VerifyBody, request: Request, conn=Depends(get_conn), settings: Settings = Depends(get_settings),
            rpc=Depends(get_rpc)):
     """
@@ -361,7 +375,7 @@ def verify(body: VerifyBody, request: Request, conn=Depends(get_conn), settings:
             message = tap_message(verdict, chk.counter)
             if chk.uid_hex:
                 insert_tap_random_id(conn, ts=ts, source="verify", uid_hex=chk.uid_hex, ctr=chk.counter, cmac=chk.cmac_hex,
-                                     verdict=verdict, serial=chk.serial, message=message)
+                                     verdict=verdict, serial=chk.serial, message=message, key_no=chk.key_no)
             grade, review = proof.compute_grade(verdict=verdict, tamper=tamper, heat=heat, hum=hum, fill=body.fill,
                                                 seal_dead=chk.seal_dead)
             out = {**base, **_tap_fields(chk), "verdict": verdict, "grade": grade, "reviewRecommended": review, "message": message}
@@ -457,7 +471,7 @@ def verify(body: VerifyBody, request: Request, conn=Depends(get_conn), settings:
     return result
 
 
-@router.get("/api/verify/{event_id}", dependencies=[Depends(rate_limit)])
+@expert.get("/api/verify/{event_id}", dependencies=[Depends(rate_limit)])
 def resume_verify(event_id: int = Path(ge=1, le=MAX_ID), token: str | None = Query(default=None, max_length=64),
                   conn=Depends(get_conn), settings: Settings = Depends(get_settings)):
     """
@@ -472,7 +486,7 @@ def resume_verify(event_id: int = Path(ge=1, le=MAX_ID), token: str | None = Que
     return _signed_response(conn, settings, ev)
 
 
-@router.get("/api/verify/{event_id}/record", dependencies=[Depends(rate_limit)])
+@expert.get("/api/verify/{event_id}/record", dependencies=[Depends(rate_limit)])
 def verify_record(event_id: int = Path(ge=1, le=MAX_ID), token: str | None = Query(default=None, max_length=64),
                   conn=Depends(get_conn), settings: Settings = Depends(get_settings)):
     """
@@ -505,7 +519,7 @@ def _media_nonce(raw) -> str:
         raise HTTPException(403, "media_nonce_invalid") from exc
 
 
-@router.post("/api/media", dependencies=[Depends(rate_limit)])
+@expert.post("/api/media", dependencies=[Depends(rate_limit)])
 async def media(request: Request, conn=Depends(get_conn), settings: Settings = Depends(get_settings)):
     """
     Seal frames of a scan: multipart `file`/`files` (≤ 6, ≤ 8 MB each, image/jpeg|png|webp) plus `nonce`, the current
@@ -653,6 +667,13 @@ def _verify_tx(rpc, tx_sig: str, actor: str, exp: txverify.Expectation, client: 
     except txverify.TxRejected as exc:
         log.info("events: tx %s… rejected (%s) %s", tx_sig[:12], exc.detail, exc.reason)
         raise HTTPException(exc.status, exc.detail, headers=exc.headers) from exc
+
+
+def _refuse_own(passport: dict | None) -> None:
+    """A pass of our own has no account on Solana, so no transaction says anything about it. Also when somebody mints an
+    account under its number: without this rule that person could attach a seal to our pass, or void it."""
+    if passport and passport["origin"] == ORIGIN_OWN:
+        raise HTTPException(409, "pass_not_on_chain")
 
 
 def _check_issuer(conn, serial: str, passport: dict | None, actor: str) -> None:
@@ -814,7 +835,7 @@ def _record_escrow_outcome(conn, etype: int, vt: txverify.VerifiedTx, passport_p
                           price=payload.get("price") or payload.get("refunded"))
 
 
-@router.post("/api/events", dependencies=[Depends(rate_limit)])
+@expert.post("/api/events", dependencies=[Depends(rate_limit)])
 def events(body: EventBody, request: Request, conn=Depends(get_conn), settings: Settings = Depends(get_settings),
            rpc=Depends(get_rpc)):
     tx_sig = (body.txSig or "").strip() or None
@@ -850,6 +871,7 @@ def events(body: EventBody, request: Request, conn=Depends(get_conn), settings: 
         if dup:
             return event_view(dup)              # a repeat (or a replay) of a known tx costs no RPC call
     passport = get_passport(conn, serial)
+    _refuse_own(passport)
     uid_b = None
     if etype == EventType.MINT:
         for k in ("brand", "name", "batch"):
@@ -891,8 +913,9 @@ def events(body: EventBody, request: Request, conn=Depends(get_conn), settings: 
             dup = _event_for_tx(conn, tx_sig, serial, etype)
             if dup:
                 return event_view(dup)          # one transaction backs one event — a repeat is idempotent
-        actor_label = _actor_label(conn, actor, ts)
         passport = get_passport(conn, serial)
+        _refuse_own(passport)                   # sealed by us while the transaction was looked up
+        actor_label = _actor_label(conn, actor, ts)
 
         if etype == EventType.MINT:
             _check_issuer(conn, serial, passport, actor)
@@ -1073,6 +1096,7 @@ def _confirm_event(event_id: int, tx_sig: str | None, actor: str | None, conn, s
         raise HTTPException(404, "event not found")
     if int(ev["type"]) == EventType.SCAN and _is_relay(ev):
         raise HTTPException(422, "relay scans are recorded by the verifier")   # no wallet tx confirms a public-record scan
+    _refuse_own(get_passport(conn, ev["serial"]))
     repair = False
     if ev["status"] == "confirmed":
         if tx_sig and ev["tx_sig"] == tx_sig:
@@ -1164,12 +1188,12 @@ def passport_metadata_json(serial: str, conn=Depends(get_conn), settings: Settin
     return v
 
 
-@router.get("/api/passports")
+@expert.get("/api/passports")
 def passports(conn=Depends(get_conn)):
     return passport_list_view(list_passports_confirmed(conn))
 
 
-@router.get("/api/attester/{pubkey}")
+@expert.get("/api/attester/{pubkey}")
 def attester(pubkey: str, request: Request, conn=Depends(get_conn), settings: Settings = Depends(get_settings),
              rpc=Depends(get_rpc)):
     a = get_attester(conn, pubkey) if txverify.is_pubkey(pubkey) else None

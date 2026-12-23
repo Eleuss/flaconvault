@@ -10,10 +10,11 @@ import json
 import re
 import secrets
 from dataclasses import dataclass
+from functools import lru_cache
 
 from fv import proof
 from fv.config import Settings
-from fv.db import (advance_seal_counter, bump_attester, drop_superseded_sighting, get_seal_by_uid, get_tap,
+from fv.db import (advance_seal_counter, bump_attester, catch_up_seal, drop_superseded_sighting, get_seal_by_uid, get_tap,
                    last_counter_unregistered, mark_tap_adopted, newer_confirmed_scan_exists, previous_scan_before,
                    set_passport_grade, update_event_payload)
 from fv.enums import INVALID, REPLAY, UNREGISTERED, VALID
@@ -30,6 +31,8 @@ class TapCheck:
     seal: dict | None = None         # seals row when registered
     error: str | None = None         # parse error text for INVALID
     encrypted: bool = False          # tap came as picc_data (+enc) instead of plain uid/ctr
+    key_no: int = 1                  # the chip key it was made with (Settings.chip_keys)
+    recheck: bool = False            # the seal's first tap after a restore: says nothing, the next one counts
 
     @property
     def serial(self) -> str | None:
@@ -70,6 +73,7 @@ class TapAuth:
     ctr_n: int | None = None
     cmac_b: bytes | None = None
     encrypted: bool = False
+    key_no: int = 1
     invalid: TapCheck | None = None
 
 
@@ -111,10 +115,11 @@ def authenticate_tap(settings: Settings, uid: str | None, ctr: str | int | None,
         except (TagParamError, ValueError) as exc:
             msg = str(exc) if isinstance(exc, TagParamError) else "picc_data/enc: not hex"
             return TapAuth(encrypted=True, invalid=TapCheck(INVALID, error=msg, encrypted=True))
-        dec = decrypt_tap(settings.key_mode, settings.master_key, picc_b, cmac_b, enc_b, settings.sdm_derive)
-        if dec is None:
-            return TapAuth(encrypted=True, invalid=TapCheck(INVALID, cmac_hex=cmac_b.hex().upper(), error="bad cmac", encrypted=True))
-        return TapAuth(uid_b=dec[0], ctr_n=dec[1], cmac_b=cmac_b, encrypted=True)
+        for key_no, master in settings.chip_keys.items():
+            dec = decrypt_tap(settings.key_mode, master, picc_b, cmac_b, enc_b, settings.sdm_derive)
+            if dec is not None:
+                return TapAuth(uid_b=dec[0], ctr_n=dec[1], cmac_b=cmac_b, encrypted=True, key_no=key_no)
+        return TapAuth(encrypted=True, invalid=TapCheck(INVALID, cmac_hex=cmac_b.hex().upper(), error="bad cmac", encrypted=True))
     if _too_long(uid, ctr, cmac):
         return TapAuth(invalid=TapCheck(INVALID, error="uid/ctr/cmac too long"))
     uid, ctr, cmac = split_tagwriter(uid, ctr, cmac)   # NXP TagWriter: uid=<UID>x<CTR>x<MAC>
@@ -124,11 +129,11 @@ def authenticate_tap(settings: Settings, uid: str | None, ctr: str | int | None,
         uid_b, ctr_n, cmac_b = parse_uid(uid), parse_ctr(ctr), parse_cmac(cmac)
     except TagParamError as exc:
         return TapAuth(invalid=TapCheck(INVALID, uid_hex=uid if isinstance(uid, str) else None, error=str(exc)))
-    key = key_for_uid(settings.key_mode, settings.master_key, uid_b, settings.sdm_derive)
-    if not validate_tap(uid_b, ctr_n, cmac_b, key):
-        return TapAuth(invalid=TapCheck(INVALID, uid_hex=uid_b.hex().upper(), uid_hash_hex=proof.uid_hash(uid_b).hex(),
-                                        counter=ctr_n, cmac_hex=cmac_b.hex().upper(), error="bad cmac"))
-    return TapAuth(uid_b=uid_b, ctr_n=ctr_n, cmac_b=cmac_b)
+    for key_no, master in settings.chip_keys.items():
+        if validate_tap(uid_b, ctr_n, cmac_b, key_for_uid(settings.key_mode, master, uid_b, settings.sdm_derive)):
+            return TapAuth(uid_b=uid_b, ctr_n=ctr_n, cmac_b=cmac_b, key_no=key_no)
+    return TapAuth(invalid=TapCheck(INVALID, uid_hex=uid_b.hex().upper(), uid_hash_hex=proof.uid_hash(uid_b).hex(),
+                                    counter=ctr_n, cmac_hex=cmac_b.hex().upper(), error="bad cmac"))
 
 
 def check_tap(conn, settings: Settings, uid: str | None, ctr: str | int | None, cmac: str | None, *, consume: bool,
@@ -136,6 +141,12 @@ def check_tap(conn, settings: Settings, uid: str | None, ctr: str | int | None, 
     """
     CMAC → counter → seal lookup. `auth` is authenticate_tap() computed outside the write transaction; without it the
     crypto runs here. With consume=True the seal's last_counter is advanced on a genuine, fresh tap.
+
+    A seal answers only to the chip key it was made with, and the taps of a chip without a seal are counted for each key
+    of its own (last_counter_unregistered).
+
+    After a restore (fv.repair) the counter of a seal may be older than links that were opened since. Its first tap then
+    only sets the counter, so an old link can't pass for a new tap: REPLAY, with `recheck` for a page that asks for another.
     """
     if auth is None:
         auth = authenticate_tap(settings, uid, ctr, cmac, picc_data=picc_data, enc=enc)
@@ -145,14 +156,36 @@ def check_tap(conn, settings: Settings, uid: str | None, ctr: str | int | None, 
     assert uid_b is not None and ctr_n is not None and cmac_b is not None
     uid_hex, uid_hash_hex, cmac_hex = uid_b.hex().upper(), proof.uid_hash(uid_b).hex(), cmac_b.hex().upper()
     seal = get_seal_by_uid(conn, uid_hex)
-    last = int(seal["last_counter"]) if seal else last_counter_unregistered(conn, uid_hex)
+    known = dict(uid_hex=uid_hex, uid_hash_hex=uid_hash_hex, counter=ctr_n, cmac_hex=cmac_hex, encrypted=encrypted, key_no=auth.key_no)
+    if seal and int(seal["key_no"]) != auth.key_no:
+        return TapCheck(INVALID, error="the seal has another chip key", **known)
+    last = int(seal["last_counter"]) if seal else last_counter_unregistered(conn, uid_hex, auth.key_no)
     if ctr_n <= last:
-        return TapCheck(REPLAY, uid_hex=uid_hex, uid_hash_hex=uid_hash_hex, counter=ctr_n, cmac_hex=cmac_hex, seal=seal, encrypted=encrypted)
+        return TapCheck(REPLAY, seal=seal, **known)
+    if seal and seal["recheck"]:
+        if consume:
+            catch_up_seal(conn, seal["uid_hash"], ctr_n)
+        return TapCheck(REPLAY, seal=seal, recheck=True, **known)
     if seal and consume:
-        advance_seal_counter(conn, seal["uid_hash"], ctr_n)
+        advance_seal_counter(conn, seal["uid_hash"], ctr_n, key_check(settings, auth.key_no))
         seal = dict(seal, last_counter=ctr_n)
-    verdict = VALID if seal else UNREGISTERED
-    return TapCheck(verdict, uid_hex=uid_hex, uid_hash_hex=uid_hash_hex, counter=ctr_n, cmac_hex=cmac_hex, seal=seal, encrypted=encrypted)
+    return TapCheck(VALID if seal else UNREGISTERED, seal=seal, **known)
+
+
+def key_check(settings: Settings, key_no: int) -> str:
+    """Tells a chip key from another one, and how the keys of the chips are made from it. Says nothing about the key itself."""
+    return _key_check(settings.key_mode, settings.chip_keys[key_no], settings.sdm_derive)
+
+
+@lru_cache(maxsize=16)
+def _key_check(mode: str, master: bytes, derive: str) -> str:
+    return hashlib.sha256(b"flaconvault chip key" + key_for_uid(mode, master, bytes(7), derive)).hexdigest()[:16]
+
+
+def wrong_chip_keys(conn, settings: Settings) -> list[int]:
+    """The numbers that have another key now than the seals in use were made with. All of these seals would read as forged ones."""
+    made_with = conn.execute("SELECT DISTINCT key_no, key_check FROM seals WHERE dead=0 AND key_check IS NOT NULL").fetchall()
+    return sorted({r["key_no"] for r in made_with if r["key_no"] in settings.chip_keys and r["key_check"] != key_check(settings, r["key_no"])})
 
 
 ADOPT_WINDOW_S = 180
@@ -207,7 +240,7 @@ def adopt_tap(conn, tap_id: int, token: str | None, now_ts: int) -> TapCheck:
     seal = get_seal_by_uid(conn, uid_hex)
     uid_hash_hex = proof.uid_hash(bytes.fromhex(uid_hex)).hex()
     return TapCheck(VALID if seal else UNREGISTERED, uid_hex=uid_hex, uid_hash_hex=uid_hash_hex, counter=ctr,
-                    cmac_hex=tap["cmac"], seal=seal)
+                    cmac_hex=tap["cmac"], seal=seal, key_no=int(tap["key_no"]))
 
 
 def _int(v) -> int | None:

@@ -16,6 +16,15 @@ test("newest first, in plain words, whatever order the entries arrive in", () =>
   assert.deepEqual(titles([event({ type: EventType.SEAL_ATTACH, payload: { kindName: "BOX" } })]), ["Seal attached to the carton"]);
 });
 
+test("a correction is a line of its own, on its day", () => {
+  const on = (ts: number) => passHistory([event({ id: 9 }), created, sealed], ts).lines.map((l) => [l.date, l.title]);
+  const [checked, attached, made] = [["23 December 2026", "Seal checked"], ["6 October 2026", "Seal attached to the neck of the bottle"], ["6 October 2026", "Pass created"]];
+  assert.deepEqual(on(SEALED_AT + 3600), [checked, ["6 October 2026", "Details corrected"], attached, made]);
+  assert.deepEqual(on(daysLater(1)), [["24 December 2026", "Details corrected"], checked, attached, made]);
+  assert.deepEqual(passHistory([], SEALED_AT).lines, [{ key: "corrected", date: "6 October 2026", title: "Details corrected", note: null }]);
+  assert.equal(passHistory([sealed], null).lines.length, 1);
+});
+
 test("equal checks of one day are one line; another day or another kind of check is its own", () => {
   const many = Array.from({ length: 4 }, (_, i) => event({ id: 20 + i, ts: TAPPED_AT + i }));
   assert.deepEqual(titles(many), ["Seal checked 4 times"]);

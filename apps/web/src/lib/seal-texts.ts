@@ -5,7 +5,7 @@
  * it does.
  */
 export type PageState =
-  | "genuine" | "earlier" | "closed" | "dead" | "not_new" | "not_recognised" | "no_pass"
+  | "genuine" | "earlier" | "closed" | "dead" | "not_new" | "not_recognised" | "no_pass" | "sealing" | "pass_since"
   | "checking" | "not_loaded" | "down" | "busy" | "failed" | "no_tap" | "handed_back" | "handed_away" | "not_found";
 export interface Fact { label: string; value: string }
 /** `button`: the label of the one thing to do there, if there is one. */
@@ -42,6 +42,13 @@ export const HOW_TO_TAP: readonly Fact[] = [
   { label: "iPhone XS or newer", value: "Hold the top edge close to the seal." },
   { label: "Android", value: "Switch on NFC, then hold the back of the phone to the seal. Some Android phones don't open our first seals. That says nothing about the bottle." },
 ];
+
+/** Under a genuine tap: what a second one can show. It is one more sign, not a proof, so the sentence promises nothing else. */
+export const TAP_TWICE = "Hold your phone to the seal once more. The same result should come back: a chip that only carries a copied link gives itself away there.";
+/** For the people who seal bottles, on the two pages where the chip has no pass. Anybody else learns there that it isn't for them. */
+export const STAFF_START = "Seal a bottle (staff only)";
+export const STAFF_GO_ON = "Carry on sealing (staff only)";
+export const TEST_PHASE = "This pass is from our test phase.";
 
 /** Under a fresh result: the tap is now part of the bottle's public history. */
 export const SAVED_TODAY = "Anyone can see in this bottle's history that its seal was checked today. Nothing about you is shown.";

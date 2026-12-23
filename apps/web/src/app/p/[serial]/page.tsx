@@ -7,8 +7,8 @@ import { getPassport, type Passport } from "@/lib/api";
 import { EXPERT_PAGES, PROGRAM_ID } from "@/lib/config";
 import { longDate } from "@/lib/dates";
 import { hasOpenReport, lastChecked, passHistory, sealedBy } from "@/lib/pass-history";
-import { sealPlace } from "@/lib/seal-result";
-import { PASS_NOT_LOADED, type Fact } from "@/lib/seal-texts";
+import { sealPlace, size } from "@/lib/seal-result";
+import { PASS_NOT_LOADED, TEST_PHASE, type Fact } from "@/lib/seal-texts";
 import { ChainCopy } from "@/components/chain-copy";
 import { Facts, Fold, LoadAgain } from "@/components/result-page";
 
@@ -31,11 +31,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
+const IN_USE = "Seal in use";
 /** What the pass says about its seal, and about nothing else: never green, because this page checks no seal. */
 function status(p: Passport): { icon: LucideIcon; look: string; label: string } {
   if (p.void) return { icon: ShieldOff, look: "border-bad/20 bg-bad-tint text-bad", label: p.sealStatus === "NO_RESPONSE" ? "Seal out of use, pass closed" : "Pass closed" };
   if (p.seals.length === 0) return { icon: Info, look: "border-line bg-none-tint text-none", label: "No seal attached yet" };
-  return { icon: ShieldCheck, look: "border-line bg-none-tint text-none", label: "Seal in use" };
+  return { icon: ShieldCheck, look: "border-line bg-none-tint text-none", label: IN_USE };
 }
 
 export default async function PassPage({ params }: Props) {
@@ -46,12 +47,14 @@ export default async function PassPage({ params }: Props) {
   if (res.status === "error") return <LoadAgain message={PASS_NOT_LOADED} href={`/p/${encodeURIComponent(serial)}`} />;
   const p = res.data;
   const { icon: Icon, look, label } = status(p);
-  const { lines, olderReports } = passHistory(p.events);
+  const { lines, olderReports } = passHistory(p.events, p.correctedAt);
   const checked = lastChecked(p.events);
   const firstSeal = p.seals.reduce<number | null>((min, s) => (min == null || s.attachedAt < min ? s.attachedAt : min), null);
   const rows: Array<[string, string | null]> = [
     ["Sealed by", sealedBy(p.events)],
     ["Sealed on", firstSeal == null ? null : longDate(firstSeal)],
+    ["Concentration", p.concentration || null],
+    ["Size", size(p)],
     ["Batch code", p.batch || null],
     ["Seal last checked", checked == null ? "Not yet" : longDate(checked)],
   ];
@@ -64,8 +67,9 @@ export default async function PassPage({ params }: Props) {
       <h1 className="headline mt-1 break-words text-[40px] leading-[44px]">{p.name}</h1>
       <p className="mt-4"><span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${look}`}><Icon className="h-3.5 w-3.5" aria-hidden />{label}</span></p>
       <p className="mt-3 text-muted">
-        {p.example && "This is an example pass, not a real bottle. "}
+        {p.example ? "This is an example pass, not a real bottle. " : p.testPhase && `${TEST_PHASE} `}
         This page doesn&apos;t show whether the bottle has been opened.
+        {label === IN_USE && !p.example && " It doesn't check the seal either. Hold your phone to the seal: the page that opens must say \"Seal genuine\"."}
         {hasOpenReport(p.events) && " There is an unchecked report about this seal."}
       </p>
       <Facts rows={facts} className="mt-6" />

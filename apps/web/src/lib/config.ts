@@ -49,6 +49,14 @@ export const DEV_SIMULATOR = process.env.NEXT_PUBLIC_DEV_SIMULATOR === "true";
  */
 export const EXPERT_PAGES = process.env.NEXT_PUBLIC_EXPERT_PAGES === "true";
 
+/** The value if it is a web address, else "" (a typo then switches the link off instead of leading nowhere). */
+export function webAddress(raw: string | undefined): string {
+  const v = firstSet(raw);
+  try { return /^https?:$/.test(new URL(v).protocol) ? v : ""; } catch { return ""; }
+}
+/** The page of the marketplace where our staff seal a bottle. Unset: the tap page has no link for them. Read on the server. */
+export const STAFF_URL = webAddress(process.env.STAFF_URL);
+
 /** The Solana cluster this deployment records on (spec docs/public-record.md §10.1). */
 export type ClusterName = "devnet" | "mainnet" | "localnet";
 const CLUSTERS: readonly ClusterName[] = ["devnet", "mainnet", "localnet"];

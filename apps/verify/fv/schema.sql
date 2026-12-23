@@ -13,7 +13,10 @@ CREATE TABLE IF NOT EXISTS passports (
   grade         INTEGER NOT NULL DEFAULT 0,
   void          INTEGER NOT NULL DEFAULT 0,
   created_at    INTEGER NOT NULL,
-  chain_copy    INTEGER NOT NULL DEFAULT 0   -- 1: scans of this pass are also copied to Solana (fv.relayer), 0: they are not
+  chain_copy    INTEGER NOT NULL DEFAULT 0,  -- 1: scans of this pass are also copied to Solana (fv.relayer), 0: they are not
+  origin        TEXT NOT NULL DEFAULT 'chain',  -- 'chain': came with a mint transaction (or the demo seed); 'own': sealed by us, nothing on a network changes it
+  concentration TEXT,                 -- what the bottle says (EDP, EDT, Parfum …) or NULL
+  volume_ml     INTEGER               -- size of the bottle, or NULL
 );
 
 CREATE TABLE IF NOT EXISTS seals (
@@ -23,7 +26,10 @@ CREATE TABLE IF NOT EXISTS seals (
   kind          INTEGER NOT NULL,     -- seal_kind enum (0 BOX, 1 NECK)
   last_counter  INTEGER NOT NULL DEFAULT 0,
   dead          INTEGER NOT NULL DEFAULT 0,
-  attached_at   INTEGER NOT NULL
+  attached_at   INTEGER NOT NULL,
+  key_no        INTEGER NOT NULL DEFAULT 1,  -- the chip key it was made with (Settings.chip_keys); it answers to no other
+  key_check     TEXT,                        -- tells that key from another one under the same number (fv.service.key_check); set by the seal's taps
+  recheck       INTEGER NOT NULL DEFAULT 0   -- 1 after a restore (fv.repair): last_counter may be too low, so the next tap only sets it
 );
 CREATE INDEX IF NOT EXISTS seals_serial ON seals(serial);
 
@@ -81,7 +87,8 @@ CREATE TABLE IF NOT EXISTS taps (
   serial        TEXT,
   message       TEXT NOT NULL,
   adopt_hash    TEXT,                        -- sha256 hex of the one-time adoption token handed out by /t (VALID taps only)
-  adopted_at    INTEGER                      -- set when /api/verify adopted the tap (once)
+  adopted_at    INTEGER,                     -- set when /api/verify adopted the tap (once)
+  key_no        INTEGER NOT NULL DEFAULT 1   -- the chip key of a genuine tap
 );
 CREATE INDEX IF NOT EXISTS taps_uid ON taps(uid_hex, ctr);
 
@@ -178,3 +185,52 @@ CREATE UNIQUE INDEX IF NOT EXISTS relay_tx_live_ref ON relay_tx(kind, ref) WHERE
 CREATE INDEX IF NOT EXISTS relay_tx_seal ON relay_tx(seal_uid_hash, created_at);
 CREATE INDEX IF NOT EXISTS relay_tx_due ON relay_tx(status, due_at);
 CREATE TABLE IF NOT EXISTS relay_budget (day TEXT PRIMARY KEY, lamports INTEGER NOT NULL DEFAULT 0);  -- 'YYYY-MM-DD' UTC
+
+-- A bottle being sealed (fv.sealing), from the first tap of its new seal to the second. Before the second tap there is no
+-- pass, no seal and no entry. Nothing in here is ever shown to a visitor.
+CREATE TABLE IF NOT EXISTS sealings (
+  id            TEXT PRIMARY KEY,     -- 32 hex characters, made by the marketplace before it asks
+  staff         TEXT NOT NULL,        -- the marketplace's number for the person, never a name
+  uid_hex       TEXT NOT NULL,        -- the chip, which belongs to this sealing until it ends
+  key_no        INTEGER NOT NULL,     -- its chip key
+  first_tap     INTEGER NOT NULL,     -- taps.id
+  start_counter INTEGER NOT NULL,     -- the highest counter of the chip seen at the start: the second tap has a higher one
+  started_at    INTEGER NOT NULL,
+  ends_at       INTEGER NOT NULL,     -- an open one is over from then on, whether anything runs or not
+  state         TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','done','cancelled','expired')),
+  ended_at      INTEGER,
+  serial        TEXT,                 -- the pass, once it is done
+  content_json  TEXT                  -- what the person confirmed (place, photo, bottle), once it is done
+);
+CREATE UNIQUE INDEX IF NOT EXISTS sealings_open_chip ON sealings(uid_hex) WHERE state='open';
+CREATE INDEX IF NOT EXISTS sealings_serial ON sealings(serial);
+CREATE INDEX IF NOT EXISTS sealings_ended ON sealings(state, ended_at);
+
+-- Who made or changed a pass of our own, and what it said before and after. A visitor learns the day of a change, no more.
+CREATE TABLE IF NOT EXISTS pass_log (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts            INTEGER NOT NULL,
+  serial        TEXT NOT NULL,
+  staff         TEXT NOT NULL,
+  action        TEXT NOT NULL CHECK (action IN ('seal','correct','close','reopen')),
+  market_key    INTEGER,              -- the marketplace's key that signed the request (FV_MARKET_KEYS); NULL: by hand, on the server
+  before_json   TEXT,
+  after_json    TEXT
+);
+CREATE INDEX IF NOT EXISTS pass_log_serial ON pass_log(serial, id);
+
+-- Ids of the marketplace's signed requests (fv.market): each is good once. Kept until nobody could send it again.
+CREATE TABLE IF NOT EXISTS market_requests (
+  id            TEXT PRIMARY KEY,
+  keep_until    INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS market_requests_keep ON market_requests(keep_until);
+
+-- Copies of this database sent to a storage outside (fv.backup). A row is written before its copy is made, so every copy says
+-- when that was: its newest row is its own, still without sent_at.
+CREATE TABLE IF NOT EXISTS backup_log (
+  name          TEXT PRIMARY KEY,
+  made_at       INTEGER NOT NULL,
+  sent_at       INTEGER,              -- NULL: the storage never confirmed it
+  bytes         INTEGER
+);

@@ -12,7 +12,8 @@ import { daysLater, pass, tap, TAPPED_AT } from "@/test/samples";
 const strings = (v: unknown): string[] =>
   typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(strings) : v && typeof v === "object" ? Object.values(v).flatMap(strings) : [];
 const results = ["VALID", "NO_RESPONSE", "REPLAY", "INVALID", "UNREGISTERED"].flatMap((verdict) =>
-  [pass(), pass({ void: true }), null].flatMap((p) => [TAPPED_AT, daysLater(2)].map((nowS) => sealResult({ tap: tap({ verdict }), pass: p, nowS }))));
+  [pass({ concentration: "EDP", volumeMl: 100, testPhase: true }), pass({ void: true }), null].flatMap((p) => ([null, "open", "done"] as const).flatMap((sealing) =>
+    [TAPPED_AT, daysLater(2)].map((nowS) => sealResult({ tap: tap({ verdict, sealing }), pass: p, nowS })))));
 /** Every sentence of the pages after a tap; a state name such as "not_loaded" is no sentence. */
 const SAID = [...strings(Object.values(texts)), ...texts.howChecked(18), ...texts.howChecked(null), ...results.flatMap(strings), ...strings(Object.values(links))]
   .filter((s) => /[A-Z ]/.test(s) && !s.startsWith("https:"));
@@ -61,7 +62,7 @@ test("a page that couldn't check says that this means nothing about the bottle",
 });
 
 test("the house style: no middle dots, no arrows, no exclamation marks, no words in capitals, the pass is a pass", () => {
-  const CAPS = /\b(?!FAQ|NFC|GPS|JSON|IP|XS|SN)[A-Z]{3,}\b/;
+  const CAPS = /\b(?!FAQ|NFC|GPS|JSON|IP|XS|SN|EDP)[A-Z]{3,}\b/;
   for (const s of SAID) {
     assert.doesNotMatch(s, /[·→›»!]/, s);
     assert.doesNotMatch(s, CAPS, s);

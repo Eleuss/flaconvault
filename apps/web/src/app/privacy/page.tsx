@@ -9,9 +9,6 @@ export const metadata: Metadata = {
   description: "What FlaconVault stores when you hold your phone to a seal, where it is kept and how to have it deleted.",
 };
 
-/** From here on no check is copied to Solana any more. Set it to the month in which this version goes live. */
-const COPIES_ENDED = "December 2026";
-
 export default function PrivacyPage() {
   return (
     <div className="page-in container-page py-10 sm:py-16">
@@ -40,9 +37,9 @@ export default function PrivacyPage() {
 
         <PrivacySection title="Checks from our test phase">
           <p>
-            Until {COPIES_ENDED}, some checks were also copied to Solana&apos;s test network, a public blockchain. A copy has the time,
-            the reading number and a fingerprint of the pass number and of the chip&apos;s number, nothing about you. We no longer
-            make these copies. Nobody can delete the ones made before, and neither can we.
+            While we were testing, some checks were also copied to Solana&apos;s test network, a public blockchain. A copy has the
+            time, the reading number and a fingerprint of the pass number and of the chip&apos;s number, nothing about you. We no
+            longer make these copies. Nobody can delete the ones made before, and neither can we.
           </p>
           <p>
             A few people also saved a condition check: readings of the card on the bottle, the fill level, photos of that card and,
@@ -59,6 +56,10 @@ export default function PrivacyPage() {
             The service that checks the seals runs at Railway, this website at Vercel. Both write server logs: the IP address, the
             time, the address that was opened (after a tap, that is the seal&apos;s link) and the browser. The logs serve to keep the
             service running and to stop abuse, and the two companies delete them after their usual period.
+          </p>
+          <p>
+            In case our database breaks, an encrypted copy of it can also be stored at Backblaze, in Amsterdam. Only we can open
+            it. It is deleted after 70 days.
           </p>
           <p>
             To hold back floods of requests, our service also keeps IP addresses in its memory for a few minutes. It doesn&apos;t
@@ -78,7 +79,7 @@ export default function PrivacyPage() {
           </p>
         </PrivacySection>
 
-        <p className="mt-12 text-sm text-muted">Last updated {COPIES_ENDED}.</p>
+        <p className="mt-12 text-sm text-muted">Last updated December 2026.</p>
       </div>
     </div>
   );

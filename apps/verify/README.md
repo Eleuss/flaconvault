@@ -36,15 +36,24 @@ uv run uvicorn fv.main:app --port 8787 --reload
 
 | Key | Default | Meaning |
 |---|---|---|
-| `FV_MASTER_KEY` | `00…00` (16 B hex) | **secret** SDM master key of the tags; factory mode ignores it |
+| `FV_MASTER_KEY` | `00…00` (16 B hex) | **secret** SDM master key of the tags, chip key number 1; factory mode ignores it |
+| `FV_MASTER_KEYS` | — | **secret** further chip master keys, `2:<32 hex>`, more of them separated by a comma. A chip keeps the key it was written with for good, so a key stays here as long as one of its seals is in use. Every seal answers to its own key only (`seals.key_no`), and the memory for used links of a chip without a seal goes by key too |
 | `FV_KEY_MODE` | `factory` | `factory` = public all-zero NXP keys (plain mirror, **simulator only**) · `diversified` = AN10922 `CMAC(K, 0x01‖UID‖APP_ID‖SYS_ID)` (plain mirror) · `sdmbackend` = encrypted SUN as written by the **NFC Developer App** / icedevml sdm-backend: meta read key `derive_undiversified_key(K, 1)`, file read key `derive_tag_key(K, uid, 2)` — production |
 | `FV_SDM_DERIVE` | `legacy` | sdmbackend derivation: `legacy` (`legacy_derive.py`, NFC Developer App) \| `standard` (`derive.py`) |
 | `FV_SERVER_ED25519_SEED` | — (required) | 32 B hex seed of the signing key (**secret**; production and development use different seeds) |
 | `FV_SERVER_KEY_ID` | `1` | `key_id` in bundles / on-chain registry |
 | `FV_DEV_SIMULATOR` | `false` | enables `/api/dev/*` (404 otherwise) and the demo seed |
 | `FV_SEED_DEMO` | `false` | load the demo seed into an empty database even with the simulator off (demo deployments only; no virtual tags) |
+| `FV_EXPERT_API` | as `FV_DEV_SIMULATOR` | the routes of the partner and wallet pages, marked "expert" [below](#endpoints). Off, they don't exist (404); a tap, the pass pages and `/health` need none of them. The web app's `NEXT_PUBLIC_EXPERT_PAGES=true` needs it on |
 | `FV_ALLOW_SIM_WITH_REAL_KEYS` | `false` | tests against a **local validator** only: allow the simulator together with `sdmbackend`/`diversified` keys. Refused when `FV_PROGRAM_ID` is set and `FV_SOLANA_RPC` is not localhost / a loopback address; never combine it with the production master key or seed |
 | `FV_ADMIN_TOKEN` | — | `x-admin-token` for `POST /api/reconcile`, `/api/admin/*` and `POST /api/dev/reset`; all of them answer 403 while it is unset or the header is wrong |
+| `FV_MARKET_KEYS` | — | public keys of the marketplace, `1:<64 hex>` or two of them separated by a comma: only requests signed with one of them can seal a bottle ([`docs/sealing-api.md`](../../docs/sealing-api.md)). Empty = sealing is off (503 `sealing_off`) |
+| `FV_SEALS_PER_DAY` | `100` | sealings in 24 hours, the finished and the open ones (429 `daily_limit`). `0` = nothing can be sealed |
+| `FV_CHANGES_PER_DAY` | `5` | corrections and closings of passes in 24 hours, together (429 `daily_limit`). `0` = nothing can be changed |
+| `FV_BACKUP_URL` | — | `https://s3.<region>.<provider>/<bucket>`: where the encrypted copies of the database go ([below](#backup-and-repairs)). All four of these variables, or there is no backup: the log says which one is missing, and the service runs all the same |
+| `FV_BACKUP_KEY_ID` | — | id of the key for that storage |
+| `FV_BACKUP_KEY` | — | **secret** the key itself. It should only be able to add files |
+| `FV_BACKUP_RECIPIENTS` | — | two age public keys separated by a comma, `age1…,age1…`. Either private key opens every copy; neither belongs on this server |
 | `FV_NONCE_TTL_S` | `90` | nonce lifetime |
 | `FV_DB_PATH` | `./data/flaconvault.db` | SQLite file (relative to `apps/verify`) |
 | `FV_MEDIA_DIR` | `./data/media` | seal frames: staged uploads under `staging/<nonce>/`, kept ones as `<sha256>.bin` (+ `<sha256>.preview.<ext>`) |
@@ -88,12 +97,15 @@ uv run uvicorn fv.main:app --port 8787 --reload
 
 Comments must be on their own lines (python-dotenv treats an inline `# …` after an empty value as the value).
 
-**Startup refusals** (clear error, exit): simulator off with an all-zero `FV_MASTER_KEY`; simulator off with
+**Startup refusals** (clear error, exit): simulator off with an all-zero `FV_MASTER_KEY`; a broken `FV_MASTER_KEYS`, a key
+of zeros in it or the same key under two numbers; a seal in the database whose chip key is missing; simulator off with
 `FV_KEY_MODE=factory` (the null keys are public, so anyone could forge a tap); simulator on with `sdmbackend` or
 `diversified` keys unless `FV_ALLOW_SIM_WITH_REAL_KEYS=true` — and that flag only counts without `FV_PROGRAM_ID` or
 against a local validator; simulator on against a shared cluster (`FV_PROGRAM_ID` set, `FV_SOLANA_RPC` not local) with an
 `FV_SERVER_ED25519_SEED` whose public key is a live server key of that cluster's registry (one `getAccountInfo` at
 startup, else the registry the reconcile job cached; if neither can be read the start goes on with an error in the log).
+Marketplace: a broken `FV_MARKET_KEYS` (the error never quotes the value), or a key in it that is also one of the verifier's own;
+with a key and the simulator off, an `FV_VERIFIER_HOST` that isn't a public https address (it is part of what the marketplace signs).
 Public record: `FV_RELAY_ENABLED=true` without `FV_RELAYER_KEY` or without `FV_PROGRAM_ID`; a malformed key in
 `FV_RELAYER_KEY`, `FV_HOLDER_KEY` or `FV_ISSUER_KEY` (the error never quotes the value); two equal public keys among the
 scan key, relayer, holder and issuer keys; `FV_CLUSTER` not `devnet`/`mainnet`/`localnet`; `localnet` with a non-local
@@ -108,28 +120,35 @@ key or a registered seed must be changed to such dev-only values — not worked 
 
 Verdicts are data, not errors: every verdict is HTTP 200; 4xx only for malformed input.
 Hashes in responses are `0x` + lowercase hex (32 bytes); in the DB they are stored without `0x`.
+Routes marked **expert** exist only with `FV_EXPERT_API=true` (the simulator implies it); production has it off.
+
+A pass has an origin (`passports.origin`). `chain`: it came with a mint transaction, or from the demo data; the reconcile
+job compares it with Solana. `own`: FlaconVault sealed the bottle, and the pass exists in this database alone. The
+reconcile job never looks an own pass up, and `POST /api/events` refuses every transaction about it (409
+`pass_not_on_chain`), so an account that somebody creates under its number can't rename it, move its seal or close it.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/health` | `{ok, keyId, pubkeyHex, simulator, programId, build, arweave:{enabled, ok, problem, lastOkAt, lastErrorAt, lastErrorCode, failures, balanceSol, balanceOk}}` — the Arweave part is status only: `problem` is a code (`key_missing`, `key_invalid`, `key_file_missing`, `sidecar_missing`, `sidecar_dependencies_missing`, `node_missing`), never a path, key, wallet address or sidecar output (full detail in `/api/admin/status`). Also `cluster` (`FV_CLUSTER`) and `relay: {enabled, ok}` — `ok` = enabled, the on-chain HolderConfig read with a matching cluster tag, relayer balance not low, daily budget left; no balances, no keys. It answers with the relay off too (the web's TapGate checks it before forwarding a tap) |
-| GET | `/t?uid&ctr&cmac` or `/t?picc_data&cmac[&enc]` | Real tag landing (plain mirror, or encrypted SUN from the NFC Developer App — `enc` is decrypted and ignored). Checks CMAC + counter (**consumes**: advances `seals.last_counter`), logs a Tier-0 SCAN event when VALID and a `taps` row (random id in [2^32, 2^53), so ids cannot be enumerated) for every hit with a parsable chip UID; hits without one are not stored (`tapId` null), and a browser goes to `${FV_WEB_URL}/t?error=not_recognised` (a forged or damaged link), or to the plain `/t` when there were no tap parameters at all. INVALID taps are deleted after 24 h. A VALID tap on a dead seal is answered and stored as `NO_RESPONSE` (no token, no sighting). A VALID tap gets a one-time adoption token (`secrets.token_urlsafe(16)`, only its sha256 is stored). `Accept: application/json` or `&format=json` → tap JSON with [`record` and `copy`](#record-and-copy) (+ `tapToken` when VALID); otherwise `302 → ${FV_WEB_URL}/t?tap=<tapId>&k=<token>` (no `k` unless VALID). A browser never stays on this service: over the rate limit, which is checked before the tap is used, `302 → ${FV_WEB_URL}/t?error=busy` with the parameters the tap came with (`uid`, `ctr`, `cmac`, `picc_data`, `enc`), so the same tap can be tried again; after an unexpected error `302 → ${FV_WEB_URL}/t?error=failed`. A JSON caller gets the 429 `rate_limited` (`Retry-After`) or the 500 |
-| GET | `/api/tap/<tapId>` | Stored tap `{tapId, ts, verdict, counter, uid, serial, serialHash, uidHash, sealKind, sealDead, message}` — `uid` only when the verdict is `UNREGISTERED` (else `null`); never the token — plus [`record` and `copy`](#record-and-copy) of the tap, as in `GET /t?format=json` |
-| POST | `/api/session` | `{}` → `{nonce: "0x…", issuedAt, expiresAt, ttl}` (32 random bytes, single use) |
-| POST | `/api/preview` | `{uid, ctr, cmac}` → non-consuming check `{verdict, counter, serial, serialHash, uidHash, sealKind, sealDead, message}` |
-| POST | `/api/verify` | Scan flow step 7 — see below |
-| GET | `/api/verify/<eventId>?token=<resumeToken>` | The same JSON as the VALID `/api/verify` answer while that SCAN is still `pending` (constant-time token compare); anything else → 404 `resume_not_found` (a relay scan too). Used by the wallet-app resume link `/scan?resume=<eventId>.<token>` |
-| GET | `/api/verify/<eventId>/record?token=<resumeToken>` | What became of a relay scan, in any state: `{eventId, record, copy}`, see [`record` and `copy`](#record-and-copy); anything else → 404 `record_not_found` (constant-time token compare, rate limited like the resume link) |
-| POST | `/api/media` | multipart `file` (or `files`) plus the field `nonce` = the current session nonce (unexpired and not yet used by `/api/verify`, else 403 `media_nonce_invalid`). `Content-Length` is required (411) and checked before the body is read, together with the free space (507 `storage_full`) and the byte budgets per client (429 `media_limited`) and per server (503 `media_busy`), see the `FV_MEDIA_*` settings. At most 6 files per upload and per nonce (413), ≤ 8 MB each (413), only `image/jpeg`, `image/png`, `image/webp` (415) → `{sha256: "0x…", ar, url, arPreview, bytes, files}`. Several files are hashed as one concatenation in upload order. The upload is only **staged** under its nonce (`<FV_MEDIA_DIR>/staging/<nonce>/`): a VALID `/api/verify` that consumes this nonce with `mediaHash` = this sha256 keeps it (`<sha256>.bin`, a `media` row, the first of several frames as `<sha256>.preview.<ext>`); everything else staged under the nonce is deleted then, or once the nonce has expired. A scan can only commit to photos uploaded under its own nonce: `/api/verify` answers 422 `media_not_uploaded` for any other `mediaHash` (a hash is public, so naming one must never get another scan's photos archived). Nothing is uploaded to Arweave here, so `ar`/`url`/`arPreview` (and `bundle.media[0].ar` of the scan) are `null` unless the same bytes were archived for an earlier scan: with `FV_ARWEAVE=true` the reconcile job's archiving queue uploads the file (`ar`/`url`) once its scan is confirmed; several image frames additionally upload the first frame alone as `arPreview` (viewable thumbnail); a single image is its own preview. Kept frames no scan references any more expire after `FV_MEDIA_RETENTION_S` |
-| POST | `/api/events` | Client-reported events — verified against the chain, see [`POST /api/events`](#post-apievents) below |
+| GET | `/health` | `ok` is true unless `wrongChipKeys` names a chip key: then the settings have another key under that number than its seals were made with, and they would all read as forged ones (the web sends no taps while `ok` isn't true). `chipKey`: the number of the key a new seal has to have, the highest there is. `backup: {enabled, ok, lastAt}`: `ok` while the last good copy of the database is at most 48 hours old. `sealing`: whether `FV_MARKET_KEYS` is set, and `marketKeys` the numbers in it. The rest: `{keyId, pubkeyHex, simulator, programId, build, arweave:{enabled, ok, problem, lastOkAt, lastErrorAt, lastErrorCode, failures, balanceSol, balanceOk}}` — the Arweave part is status only: `problem` is a code (`key_missing`, `key_invalid`, `key_file_missing`, `sidecar_missing`, `sidecar_dependencies_missing`, `node_missing`), never a path, key, wallet address or sidecar output (full detail in `/api/admin/status`). Also `cluster` (`FV_CLUSTER`) and `relay: {enabled, ok}` — `ok` = enabled, the on-chain HolderConfig read with a matching cluster tag, relayer balance not low, daily budget left; no balances, no keys. It answers with the relay off too (the web's TapGate checks it before forwarding a tap) |
+| GET | `/t?uid&ctr&cmac` or `/t?picc_data&cmac[&enc]` | Real tag landing (plain mirror, or encrypted SUN from the NFC Developer App — `enc` is decrypted and ignored). Checks CMAC + counter (**consumes**: advances `seals.last_counter`), logs a Tier-0 SCAN event when VALID and a `taps` row (random id in [2^32, 2^53), so ids cannot be enumerated) for every hit with a parsable chip UID; hits without one are not stored (`tapId` null), and a browser goes to `${FV_WEB_URL}/t?error=not_recognised` (a forged or damaged link), or to the plain `/t` when there were no tap parameters at all. INVALID taps are deleted after 24 h. A VALID tap on a dead seal is answered and stored as `NO_RESPONSE` (no token, no sighting). A VALID tap gets a one-time token (`secrets.token_urlsafe(16)`, only its sha256 is stored) with which `/api/verify` can adopt it; so does the tap of a chip without a pass while `FV_MARKET_KEYS` is set, for sealing. `Accept: application/json` or `&format=json` → tap JSON with [`record` and `copy`](#record-and-copy) and `sealing` (+ `tapToken` if there is one); otherwise `302 → ${FV_WEB_URL}/t?tap=<tapId>&k=<token>` (no `k` without a token). A browser never stays on this service: over the rate limit, which is checked before the tap is used, `302 → ${FV_WEB_URL}/t?error=busy` with the parameters the tap came with (`uid`, `ctr`, `cmac`, `picc_data`, `enc`), so the same tap can be tried again; after an unexpected error `302 → ${FV_WEB_URL}/t?error=failed`. A JSON caller gets the 429 `rate_limited` (`Retry-After`) or the 500 |
+| GET | `/api/tap/<tapId>` | Stored tap `{tapId, ts, verdict, counter, uid, serial, serialHash, uidHash, sealKind, sealDead, message}` — `uid` only with `FV_EXPERT_API`, for an `UNREGISTERED` tap of a chip that still has no seal (else `null`); never the token — plus [`record` and `copy`](#record-and-copy) of the tap, as in `GET /t?format=json`, and `sealing`: `"open"` while a chip without a pass is being put on a bottle, `"done"` once it has one, else `null` |
+| POST | `/api/sealing/<look, start, finish, cancel, state, correct, close, list>` | Sealing a bottle, for the marketplace only: every request is signed. See [`docs/sealing-api.md`](../../docs/sealing-api.md) |
+| POST | `/api/session` | **expert** `{}` → `{nonce: "0x…", issuedAt, expiresAt, ttl}` (32 random bytes, single use) |
+| POST | `/api/preview` | **expert** `{uid, ctr, cmac}` → non-consuming check `{verdict, counter, serial, serialHash, uidHash, sealKind, sealDead, message}` |
+| POST | `/api/verify` | **expert** Scan flow step 7 — see below |
+| GET | `/api/verify/<eventId>?token=<resumeToken>` | **expert** The same JSON as the VALID `/api/verify` answer while that SCAN is still `pending` (constant-time token compare); anything else → 404 `resume_not_found` (a relay scan too). Used by the wallet-app resume link `/scan?resume=<eventId>.<token>` |
+| GET | `/api/verify/<eventId>/record?token=<resumeToken>` | **expert** What became of a relay scan, in any state: `{eventId, record, copy}`, see [`record` and `copy`](#record-and-copy); anything else → 404 `record_not_found` (constant-time token compare, rate limited like the resume link) |
+| POST | `/api/media` | **expert** multipart `file` (or `files`) plus the field `nonce` = the current session nonce (unexpired and not yet used by `/api/verify`, else 403 `media_nonce_invalid`). `Content-Length` is required (411) and checked before the body is read, together with the free space (507 `storage_full`) and the byte budgets per client (429 `media_limited`) and per server (503 `media_busy`), see the `FV_MEDIA_*` settings. At most 6 files per upload and per nonce (413), ≤ 8 MB each (413), only `image/jpeg`, `image/png`, `image/webp` (415) → `{sha256: "0x…", ar, url, arPreview, bytes, files}`. Several files are hashed as one concatenation in upload order. The upload is only **staged** under its nonce (`<FV_MEDIA_DIR>/staging/<nonce>/`): a VALID `/api/verify` that consumes this nonce with `mediaHash` = this sha256 keeps it (`<sha256>.bin`, a `media` row, the first of several frames as `<sha256>.preview.<ext>`); everything else staged under the nonce is deleted then, or once the nonce has expired. A scan can only commit to photos uploaded under its own nonce: `/api/verify` answers 422 `media_not_uploaded` for any other `mediaHash` (a hash is public, so naming one must never get another scan's photos archived). Nothing is uploaded to Arweave here, so `ar`/`url`/`arPreview` (and `bundle.media[0].ar` of the scan) are `null` unless the same bytes were archived for an earlier scan: with `FV_ARWEAVE=true` the reconcile job's archiving queue uploads the file (`ar`/`url`) once its scan is confirmed; several image frames additionally upload the first frame alone as `arPreview` (viewable thumbnail); a single image is its own preview. Kept frames no scan references any more expire after `FV_MEDIA_RETENTION_S` |
+| POST | `/api/events` | **expert** Client-reported events — verified against the chain, see [`POST /api/events`](#post-apievents) below |
 | GET | `/api/passport/<serial>` | Passport + timeline (shape below), 404 if unknown or not a valid serial |
-| GET | `/api/passport/<serial>/metadata.json` | Metaplex-style metadata for the passport's Core asset `uri`: `{name, symbol, description, image, external_url, attributes, properties}` |
-| GET | `/api/passports` | `[{serial, brand, name, grade, void, example, scanCount, lastEventTs}]` (confirmed events only; `lastEventTs` ignores pending events) |
+| GET | `/api/passport/<serial>/metadata.json` | Metaplex-style metadata for the passport's Core asset `uri`: `{name, symbol, description, image, external_url, attributes, properties}`. 404 for an own pass, which has no asset |
+| GET | `/api/passports` | **expert** `[{serial, brand, name, grade, void, example, scanCount, lastEventTs}]` (confirmed events only; `lastEventTs` ignores pending events) |
 | POST | `/api/reconcile` | Header `x-admin-token: $FV_ADMIN_TOKEN` (403 otherwise / when unset). Run one reconcile cycle now (§10) → `{checked, confirmed, recovered, failed, pending, mismatched, ignoredAccounts, refreshed:{passports, seals}, registry, escrow, arweave, media:{staging, rows, files, bytes}, enabled}` |
 | GET | `/api/admin/status` | Admin token. Key mode, simulator/seed flags, program ids and the full Arweave status `{enabled, configured, problem, uploads, failures, consecutiveFailures, lastOkAt, lastErrorAt, lastErrorCode, lastError, probe}`, and `relay: {enabled, cluster, holderConfigCluster, relayer, holderKey, issuerKey, balanceLamports, lowBalance, spentTodayLamports, dailyCapLamports, queued, sending, recorded24h, overCap24h, failed24h, lastError}` (public keys only, `lastError` a short code) |
 | POST | `/api/admin/purge-seed?dry_run=true` | Admin token. Report (default) or, with `dry_run=false`, delete what the demo seed put into this database — see [Removing seed data](#removing-seed-data-from-a-deployed-database) |
 | GET | `/api/registry` | Registry PDA `{programId, authority, partners:[base58], serverKeys:[{keyId, pubkeyHex, validFrom, validTo}], sites:[{siteId, label}], source:"chain"\|"fallback"}` — read at most once a minute (the last chain read stays usable for 15 min while the RPC fails, then the registry the reconcile job stored, if it is younger than 15 min); fallback (no program id / RPC down / PDA missing): `authority null`, `serverKeys []`, `partners` = partner attesters from the DB, seed sites |
 | GET | `/api/sites` | `[{siteId, label}]` for the certification console: the on-chain registry's sites (possibly none) whenever the registry is readable (`source: "chain"`); the two seed sites only in the fallback (no program id, RPC down, PDA missing) |
-| GET | `/api/attester/<pubkey>` | `{pubkey, label, isPartner, firstSeen, scanCount, certifiedCount, agreeCount, compareCount, agreeRate, escrowsOk, escrowsDisputed, recentSerials}` — `isPartner` from the on-chain registry, escrow counters from confirmed RELEASE/DISPUTE events and Order accounts, `recentSerials` from confirmed events |
+| GET | `/api/attester/<pubkey>` | **expert** `{pubkey, label, isPartner, firstSeen, scanCount, certifiedCount, agreeCount, compareCount, agreeRate, escrowsOk, escrowsDisputed, recentSerials}` — `isPartner` from the on-chain registry, escrow counters from confirmed RELEASE/DISPUTE events and Order accounts, `recentSerials` from confirmed events |
 | POST | `/api/dev/tag` | `{uid?, serial?, kind?}` → virtual tag (random `04…` UID if omitted); with `serial` also attaches the seal. 409 for the uid of a registered seal that has no virtual tag (never a CMAC oracle for real chips) |
 | POST | `/api/dev/tap` | `{uid}` → `{responds: true, uid, ctr, ctrHex, cmac, url}` or, if killed, `{responds: false, uid, tapId, url}` (a `NO_RESPONSE` tap row) |
 | POST | `/api/dev/kill` · `/api/dev/revive` | tag stops / resumes responding (does **not** touch `seals.dead` — that happens on-chain via `mark_seal_dead`) |
@@ -295,6 +314,7 @@ write text into the timeline).
 | 422 | `tx_failed` | the tx failed on chain (a SCAN confirmation also marks the event `failed`; a later successful tx can still confirm it) |
 | 403 | `tx_mismatch` | signer, program, instruction or accounts do not match the event |
 | 403 | `not_issuer` | MINT for an already minted serial by someone other than its issuer |
+| 409 | `pass_not_on_chain` | the pass is one of our own (`origin` = `own`): no transaction says anything about it |
 | 403 | `nonce_invalid` | SEAL_DEAD report with a missing/used/expired nonce |
 | 409 | `event_confirmed` | the event is already confirmed with another tx |
 | 503 | `chain_not_configured` | `FV_PROGRAM_ID` (or the escrow id) is not set |
@@ -315,7 +335,8 @@ Other codes the web maps: 403 `not_partner` (`/api/verify`), 422 `purpose_invali
 ```json
 { "serial": "SN-2026-000001", "serialHash": "0x…", "brand": "Roja Parfums", "name": "Haute Luxe", "batch": "4A12",
   "asset": "<pubkey|null>", "issuer": "<pubkey|null>", "issuerLabel": "Parfümerie X, Düsseldorf",
-  "grade": 0, "void": false, "createdAt": 1789459200, "example": true,
+  "concentration": "EDP", "volumeMl": 50, "correctedAt": null,
+  "grade": 0, "void": false, "createdAt": 1789459200, "example": true, "testPhase": true,
   "seals": [ { "uidHash": "0x…", "kind": 1, "lastCounter": 14, "dead": false, "attachedAt": 1789459500 } ],
   "sealStatus": "INTACT | NO_RESPONSE | OPENED",
   "stats": { "scanCount": 14, "attesterCount": 3, "certifiedCount": 1, "onChainScanCount": 9, "counter": 14 },
@@ -327,7 +348,9 @@ Other codes the web maps: 403 `not_partner` (`/api/verify`), 422 `purpose_invali
 ```
 
 `example` marks the sample and test passes that exist in the live database (a fixed list, `EXAMPLE_SERIALS` in
-`fv/views.py`); it is `false` for every other pass.
+`fv/views.py`); it is `false` for every other pass. `concentration`, `volumeMl` and `batch` are `null` where nobody has
+entered them. `correctedAt` is the time when the details of a pass made by sealing were last corrected. `testPhase` marks
+the passes from before that: every one that came through Solana.
 
 Each SCAN event also carries `scanBy` — `"VISITOR"` (a public-record visitor scan, a Tier-0 sighting, a v1 scan whose
 verified attester is not a registry partner), `"HOLDER"`, `"PARTNER"` (a public-record partner scan, a v1 scan by a
@@ -360,7 +383,7 @@ NXP TagWriter cannot place the SDMMAC correctly, so tags are programmed with the
 
 * URL to be programmed: `https://app.flaconvault.com/t` (the app appends `?picc_data=…&cmac=…`, with TagTamper `&enc=…`;
   stickers written with `https://flaconvault.vercel.app/t` keep working through the redirect)
-* master key in the app = `FV_MASTER_KEY`, and `FV_KEY_MODE=sdmbackend` on the server. Tag keys are derived like
+* master key in the app = the newest chip key (the one with the highest number in `FV_MASTER_KEYS`, or `FV_MASTER_KEY` while that is empty), and `FV_KEY_MODE=sdmbackend` on the server. Tag keys are derived like
   sdm-backend's `/tag` handler: meta read key = `derive_undiversified_key(K, 1)`, file read key = `derive_tag_key(K, uid, 2)`.
   `FV_SDM_DERIVE` picks the derivation: `legacy` (default — `libsdm/legacy_derive.py`, pbkdf2-sha512, what the NFC
   Developer App and sdm-backend's shipped `DERIVE_MODE="legacy"` use) or `standard` (`libsdm/derive.py`, 2023+).
@@ -557,6 +580,23 @@ Railway is not connected to GitHub: a push deploys nothing. The verifier is depl
 clean checkout of a commit that passed CI, after setting `FV_BUILD_SHA` to that commit
 ([`docs/deploy.md`](../../docs/deploy.md#deploying)).
 
+### Backup and repairs
+
+`fv/backup.py` copies the database once a day, and within a quarter of an hour after a pass was sealed, corrected or
+closed: `VACUUM INTO`, checked, gzip, [age](https://age-encryption.org) to two public keys, one `PUT` to an S3 storage.
+`backup_log` keeps when each copy was made and sent. `fv/repair.py` is for the day something is lost:
+
+```bash
+uv run --frozen python -m fv.repair restore <copy> --key <age key file> --to <new database file>
+uv run --frozen python -m fv.repair compare <list of the marketplace> --db <database file> [--apply]
+uv run --frozen python -m fv.repair reopen --since 2027-01-05T14:00 [--db <database file>] [--apply]
+```
+
+`restore` marks every seal (`seals.recheck`). Its first tap then only sets the counter and says "The check didn't finish":
+a link that was opened after the copy was made would otherwise count as a new tap. `compare` writes what the marketplace
+knows and the copy doesn't, `reopen` takes back closings; both ask for each pass, and only show what they would do without
+`--apply`. How to set it up, and what to do in which order: [`docs/deploy.md`](../../docs/deploy.md#backup).
+
 ### Removing seed data from a deployed database
 
 Older builds seeded every empty database, also in production, and signed those demo scans with the live server key.
@@ -628,6 +668,9 @@ fv/chain.py       PDAs (solders), Anchor account decoders, JSON-RPC       fv/rec
 fv/txverify.py    getTransaction checks behind POST /api/events          fv/routes_admin.py /api/admin/status, /api/admin/purge-seed
 fv/ratelimit.py   per-IP token buckets (FV_RATE_LIMIT_PER_MIN …)          fv/bodylimit.py   request body size limit (ASGI)
 fv/record.py      the own record: what is saved in our database (`record`)
+fv/sealing.py     sealing a bottle: rules, and what is written            fv/routes_sealing.py /api/sealing/*
+fv/market.py      signed requests of the marketplace                     fv/backup.py      daily copy of the database
+fv/repair.py      restore, compare, reopen (by hand)
 fv/relayer.py     public-record relay: queue, caps, shape allowlist, send fv/tickets.py     site attester tickets (P1: stub)
 config.py         SDMMAC_PARAM for libsdm                                libsdm/           vendored icedevml/sdm-backend (MIT)
                                                                          tests/            pytest suite

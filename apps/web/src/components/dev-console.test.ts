@@ -17,6 +17,11 @@ test("the admin token is never written to browser storage", () => {
   assert.doesNotMatch(source, /\b(?:localStorage|sessionStorage|indexedDB)\b/);
 });
 
+test("the virtual seals show up without the list of passes, which exists only with FV_EXPERT_API", () => {
+  assert.match(source, /setPassports\(await api<PassportListItem\[\]>\("\/api\/passports"\)\.catch\(\(\) => \[\]\)\)/);
+  assert.doesNotMatch(source, /Promise\.all/);
+});
+
 test("console errors are shown as readable text (friendly), not as raw status + JSON", () => {
   assert.match(source, /throw await apiError\(path, r\)/);
   assert.doesNotMatch(source, /\(e as Error\)\.message/);

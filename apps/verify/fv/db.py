@@ -9,7 +9,7 @@ import json
 import re
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -17,8 +17,9 @@ from fv.proof import passport_after_scan
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 TABLES = ("passports", "seals", "events", "attesters", "nonces", "taps", "sim_tags", "media", "escrow_orders", "chain_state",
-          "arweave_queue", "relay_tx", "relay_budget")
+          "arweave_queue", "relay_tx", "relay_budget", "market_requests", "sealings", "pass_log", "backup_log")
 ORDER_RELEASED, ORDER_DISPUTE = 5, 7   # escrow ORDER_STATE_*
+ORIGIN_CHAIN, ORIGIN_OWN = "chain", "own"   # passports.origin
 
 
 def now() -> int:
@@ -31,7 +32,7 @@ class Database:
 
     def init(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.connect() as conn:
+        with closing(self.connect()) as conn:                  # the last one to close leaves a single file (fv.repair moves it)
             schema = SCHEMA_PATH.read_text(encoding="utf-8")
             conn.executescript(schema)
             migrate(conn, schema)
@@ -62,20 +63,32 @@ def migrate(conn: sqlite3.Connection, schema: str) -> None:
       * events.status CHECK constraint gains 'reported' — SQLite cannot alter a CHECK, so the table is rebuilt,
       * relay_tx.server_pubkey (the scan key that signed a row; rows of an earlier P1 build have none),
       * relay_tx.earlier_sigs (the attempts a row sent and gave up on; none for rows of an earlier P1 build),
-      * passports.chain_copy (is this pass copied to Solana? 0 for every pass that was there before the column).
-    New tables (relay_tx, relay_budget: the public-record relay) otherwise need nothing here: schema.sql creates them
-    with CREATE TABLE IF NOT EXISTS before this runs. Idempotent; a no-op on a fresh database.
+      * passports.chain_copy (is this pass copied to Solana? 0 for every pass that was there before the column),
+      * passports.origin ('chain' for every pass that was there before the column), concentration and volume_ml,
+      * seals.key_no and taps.key_no (every chip from before the columns has key 1),
+      * seals.key_check (set by the next genuine tap of each seal) and seals.recheck (set only by a restore, fv.repair).
+    New tables (relay_tx, relay_budget: the public-record relay; market_requests, sealings, pass_log, backup_log) otherwise need
+    nothing here: schema.sql creates them with CREATE TABLE IF NOT EXISTS before this runs. An index on a column added here has to be
+    made here too: schema.sql runs first, when an older database doesn't have the column yet. Idempotent; a no-op on a fresh
+    database.
     """
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(taps)").fetchall()}
-    for col, decl in (("adopt_hash", "TEXT"), ("adopted_at", "INTEGER")):
+    for col, decl in (("adopt_hash", "TEXT"), ("adopted_at", "INTEGER"), ("key_no", "INTEGER NOT NULL DEFAULT 1")):
         if col not in cols:
             conn.execute(f"ALTER TABLE taps ADD COLUMN {col} {decl}")
+    seal_cols = {r["name"] for r in conn.execute("PRAGMA table_info(seals)").fetchall()}
+    for col, decl in (("key_no", "INTEGER NOT NULL DEFAULT 1"), ("key_check", "TEXT"), ("recheck", "INTEGER NOT NULL DEFAULT 0")):
+        if col not in seal_cols:
+            conn.execute(f"ALTER TABLE seals ADD COLUMN {col} {decl}")
     relay_cols = {r["name"] for r in conn.execute("PRAGMA table_info(relay_tx)").fetchall()}
     for col in ("server_pubkey", "earlier_sigs"):
         if col not in relay_cols:
             conn.execute(f"ALTER TABLE relay_tx ADD COLUMN {col} TEXT")
-    if "chain_copy" not in {r["name"] for r in conn.execute("PRAGMA table_info(passports)").fetchall()}:
-        conn.execute("ALTER TABLE passports ADD COLUMN chain_copy INTEGER NOT NULL DEFAULT 0")
+    pass_cols = {r["name"] for r in conn.execute("PRAGMA table_info(passports)").fetchall()}
+    for col, decl in (("chain_copy", "INTEGER NOT NULL DEFAULT 0"), ("origin", "TEXT NOT NULL DEFAULT 'chain'"),
+                      ("concentration", "TEXT"), ("volume_ml", "INTEGER")):
+        if col not in pass_cols:
+            conn.execute(f"ALTER TABLE passports ADD COLUMN {col} {decl}")
     row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='events'").fetchone()
     if row and "'reported'" not in row["sql"]:
         m = re.search(r"CREATE TABLE IF NOT EXISTS events \((.*?)\n\);", schema, re.S)
@@ -170,6 +183,19 @@ def upsert_passport(conn, *, serial: str, serial_hash: str, brand: str, name: st
     return get_passport(conn, serial)  # type: ignore[return-value]
 
 
+def insert_own_pass(conn, *, serial: str, serial_hash: str, brand: str, name: str, concentration: str | None,
+                    volume_ml: int, batch: str | None, grade: int, created_at: int) -> dict:
+    """
+    A new pass of our own: no wallet issued it and no transaction stands behind it. A plain INSERT, never an upsert: a
+    number that is taken raises sqlite3.IntegrityError and changes nothing.
+    """
+    conn.execute(
+        """INSERT INTO passports(serial, serial_hash, brand, name, concentration, volume_ml, batch, issuer_label, grade,
+                                 created_at, origin) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        (serial, serial_hash, brand, name, concentration, volume_ml, batch, OWN_NAME, grade, created_at, ORIGIN_OWN))
+    return get_passport(conn, serial)  # type: ignore[return-value]
+
+
 def set_passport_grade(conn, serial: str, grade: int, *, latest: bool = True) -> None:
     """
     Apply a confirmed scan's grade with record_scan's rule (proof.passport_after_scan): VOID is sticky (void passport,
@@ -208,6 +234,7 @@ def upsert_seal(conn, *, uid_hash: str, uid_hex: str, serial: str, kind: int, la
     """
     Create/update a seal. The counter is seeded with the highest counter of any CMAC-valid tap already seen for this
     uid (taken while it was unregistered), so a SUN URL captured before the attach can never be replayed afterwards.
+    The seals made this way (through a transaction, and the simulator's) have chip key 1.
     """
     last_counter = max(int(last_counter), last_counter_unregistered(conn, uid_hex))
     conn.execute(
@@ -218,19 +245,44 @@ def upsert_seal(conn, *, uid_hash: str, uid_hex: str, serial: str, kind: int, la
     return get_seal_by_hash(conn, uid_hash)  # type: ignore[return-value]
 
 
-def advance_seal_counter(conn, uid_hash: str, counter: int) -> None:
-    conn.execute("UPDATE seals SET last_counter=? WHERE uid_hash=? AND last_counter<?", (counter, uid_hash.lower(), counter))
+def insert_seal(conn, *, uid_hash: str, uid_hex: str, serial: str, kind: int, key_no: int, last_counter: int, attached_at: int) -> None:
+    """The seal of a pass of our own. A plain INSERT: a chip that has a seal raises sqlite3.IntegrityError and stays where it is."""
+    conn.execute("INSERT INTO seals(uid_hash, uid_hex, serial, kind, key_no, last_counter, attached_at) VALUES(?,?,?,?,?,?,?)",
+                 (uid_hash.lower(), uid_hex.upper(), serial, kind, key_no, last_counter, attached_at))
+
+
+def advance_seal_counter(conn, uid_hash: str, counter: int, key_check: str) -> None:
+    conn.execute("UPDATE seals SET last_counter=?, key_check=? WHERE uid_hash=? AND last_counter<?", (counter, key_check, uid_hash.lower(), counter))
+
+
+def catch_up_seal(conn, uid_hash: str, counter: int) -> None:
+    """The first tap after a restore: its counter is the lowest that counts from now on (seals.recheck)."""
+    conn.execute("UPDATE seals SET last_counter=?, recheck=0 WHERE uid_hash=?", (counter, uid_hash.lower()))
 
 
 def mark_seal_dead(conn, uid_hash: str) -> None:
     conn.execute("UPDATE seals SET dead=1 WHERE uid_hash=?", (uid_hash.lower(),))
 
 
-def last_counter_unregistered(conn, uid_hex: str) -> int:
-    """Replay memory for uids without a seal row: highest counter of a CMAC-valid tap seen so far."""
-    r = conn.execute("SELECT MAX(ctr) FROM taps WHERE uid_hex=? AND verdict IN ('VALID','UNREGISTERED')",
-                     (uid_hex.upper(),)).fetchone()
+def last_counter_unregistered(conn, uid_hex: str, key_no: int = 1) -> int:
+    """
+    Replay memory for uids without a seal row: highest counter of a CMAC-valid tap seen so far, for each chip key of its
+    own. A sticker written again with a newer key starts counting at 0, and what one key made says nothing about the
+    chips of another.
+    """
+    r = conn.execute("SELECT MAX(ctr) FROM taps WHERE uid_hex=? AND key_no=? AND verdict IN ('VALID','UNREGISTERED')",
+                     (uid_hex.upper(), key_no)).fetchone()
     return int(r[0] or 0)
+
+
+def corrected_at(conn, serial: str) -> int | None:
+    """When the details of a pass were last corrected (fv.sealing), None if they never were."""
+    return conn.execute("SELECT MAX(ts) FROM pass_log WHERE serial=? AND action='correct'", (serial,)).fetchone()[0]
+
+
+def seal_key_numbers(conn) -> set[int]:
+    """The chip keys that seals in the database were made with."""
+    return {int(r[0]) for r in conn.execute("SELECT DISTINCT key_no FROM seals").fetchall()}
 
 
 # ---------- events ----------
@@ -455,6 +507,14 @@ def update_sim_tag(conn, uid_hex: str, **fields: Any) -> dict | None:
     return get_sim_tag(conn, uid_hex)
 
 
+# ---------- signed requests of the marketplace ----------
+
+def use_market_request(conn, request_id: str, *, ts: int, keep_until: int) -> bool:
+    """True the first time a request id is seen. Drops the ids nobody could use again on the way."""
+    conn.execute("DELETE FROM market_requests WHERE keep_until<?", (ts,))
+    return conn.execute("INSERT OR IGNORE INTO market_requests(id, keep_until) VALUES(?,?)", (request_id, keep_until)).rowcount == 1
+
+
 # ---------- reconcile / registry helpers ----------
 
 def pending_scan_events(conn) -> list[dict]:
@@ -473,12 +533,16 @@ def has_pending_events(conn, serial: str) -> bool:
     return conn.execute("SELECT 1 FROM events WHERE serial=? AND status='pending' LIMIT 1", (serial,)).fetchone() is not None
 
 
-def all_passports(conn) -> list[dict]:
-    return _rows(conn.execute("SELECT * FROM passports ORDER BY serial").fetchall())
+def chain_passports(conn) -> list[dict]:
+    """The passes the reconcile job compares with Solana: those that came from there. A pass of our own is never looked up
+    on a network, so an account somebody creates under its number changes nothing."""
+    return _rows(conn.execute("SELECT * FROM passports WHERE origin=? ORDER BY serial", (ORIGIN_CHAIN,)).fetchall())
 
 
-def all_seals(conn) -> list[dict]:
-    return _rows(conn.execute("SELECT * FROM seals ORDER BY attached_at").fetchall())
+def chain_seals(conn) -> list[dict]:
+    """The seals of those passes."""
+    return _rows(conn.execute("""SELECT s.* FROM seals s JOIN passports p ON p.serial=s.serial WHERE p.origin=?
+                                 ORDER BY s.attached_at""", (ORIGIN_CHAIN,)).fetchall())
 
 
 def find_event(conn, serial: str, type: int, seal_uid_hash: str | None = None) -> dict | None:
@@ -753,16 +817,16 @@ TAP_ID_MIN, TAP_ID_MAX = 1 << 32, (1 << 53) - 1      # random, unguessable and s
 
 
 def insert_tap_random_id(conn, *, ts: int, source: str, uid_hex: str | None, ctr: int | None, cmac: str | None,
-                         verdict: str, serial: str | None, message: str, adopt_hash: str | None = None) -> dict:
+                         verdict: str, serial: str | None, message: str, adopt_hash: str | None = None, key_no: int = 1) -> dict:
     """insert_tap with a random id, so taps cannot be enumerated through GET /api/tap/{id}."""
     import secrets
     for _ in range(8):
         tap_id = TAP_ID_MIN + secrets.randbelow(TAP_ID_MAX - TAP_ID_MIN)
         try:
-            conn.execute("""INSERT INTO taps(id, ts, source, uid_hex, ctr, cmac, verdict, serial, message, adopt_hash)
-                            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            conn.execute("""INSERT INTO taps(id, ts, source, uid_hex, ctr, cmac, verdict, serial, message, adopt_hash, key_no)
+                            VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                          (tap_id, ts, source, uid_hex.upper() if uid_hex else None, ctr, cmac.upper() if cmac else None,
-                          verdict, serial, message, adopt_hash))
+                          verdict, serial, message, adopt_hash, key_no))
         except sqlite3.IntegrityError:
             continue
         return get_tap(conn, tap_id)  # type: ignore[return-value]

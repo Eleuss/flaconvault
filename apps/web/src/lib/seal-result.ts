@@ -8,7 +8,7 @@ import type { Passport } from "./api";
 import { longDate, longDateTime } from "./dates";
 import { effectiveVerdict } from "./format";
 import { savedInHistory } from "./public-record";
-import type { Fact, Message } from "./seal-texts";
+import { TEST_PHASE, type Fact, type Message } from "./seal-texts";
 import type { TapView } from "./verify-api";
 
 /**
@@ -31,8 +31,10 @@ export interface SealResult extends Message {
 export const sealPlace = (kind: number | null | undefined): string | null =>
   kind === SealKind.BOX ? "Carton" : kind === SealKind.NECK ? "Neck of the bottle" : null;
 
+/** Size as on the bottle, so that both can be compared. */
+export const size = (pass: Passport): string | null => (pass.volumeMl ? `${pass.volumeMl} ml` : null);
 const bottle = (pass: Passport | null): string | null =>
-  (pass ? [pass.brand, pass.name] : []).map((w) => (w ?? "").trim()).filter(Boolean).join(", ") || null;
+  (pass ? [pass.brand, pass.name, pass.concentration, size(pass)] : []).map((w) => (w ?? "").trim()).filter(Boolean).join(", ") || null;
 const facts = (...rows: Array<[string, string | null | undefined]>): Fact[] =>
   rows.flatMap(([label, value]) => (value ? [{ label, value }] : []));
 
@@ -52,6 +54,7 @@ export function sealResult({ tap, pass, nowS }: { tap: TapView; pass: Passport |
   const fresh = age <= FRESH_S;
   const ask = "If the bottle is being offered to you, ask the seller why before you pay.";
   const plain = { facts: [], saved: false, freshFor: null };
+  const phase = pass?.testPhase ? ` ${TEST_PHASE}` : "";
   const earlier = {
     state: "earlier" as const, title: `Result from ${longDateTime(tap.ts)}`,
     text: "This page shows an earlier check, not a new one. Hold your phone to the seal to check it now.",
@@ -80,7 +83,7 @@ export function sealResult({ tap, pass, nowS }: { tap: TapView; pass: Passport |
       }
       if (!fresh) {
         return {
-          ...now, ...earlier,
+          ...now, ...earlier, text: earlier.text + phase,
           facts: facts(["Result then", "Seal genuine"], ["Belongs on", bottle(pass)], ["Pass number", tap.serial]),
           button: "See the bottle's pass", leadsTo: "pass",
         };
@@ -89,7 +92,7 @@ export function sealResult({ tap, pass, nowS }: { tap: TapView; pass: Passport |
       const place = [sealPlace(tap.sealKind), attached == null ? null : longDate(attached)].filter(Boolean).join(", ");
       return {
         ...now, state: "genuine", title: "Seal genuine",
-        text: "If you have just held your phone to this seal, it is one of ours. That doesn't show what is in the bottle or whether it has been opened.",
+        text: `If you have just held your phone to this seal, it is one of ours. That doesn't show what is in the bottle or whether it has been opened.${phase}`,
         facts: facts(["Belongs on", bottle(pass)], ["Attached", place], ["Pass number", tap.serial]),
         button: "See the bottle's pass", leadsTo: "pass",
       };
@@ -101,14 +104,23 @@ export function sealResult({ tap, pass, nowS }: { tap: TapView; pass: Passport |
       button: "How the seal works", leadsTo: "explanation",
     };
     case "INVALID": return NOT_RECOGNISED;
-    // the bottle may have got its pass since, so an old page says when this was
-    case "UNREGISTERED": return !fresh ? {
-      ...plain, ...earlier, facts: facts(["Result then", "This seal had no pass"]), button: "Contact FlaconVault", leadsTo: "contact",
-    } : {
-      ...plain, freshFor: FRESH_S - age, state: "no_pass", title: "This seal has no pass",
-      text: "The chip answers, but no bottle is recorded for it. Without a pass, the seal says nothing about the bottle.",
-      button: "Contact FlaconVault", leadsTo: "contact",
-    };
+    case "UNREGISTERED": {
+      const contact = { button: "Contact FlaconVault", leadsTo: "contact" as const };
+      // no way to the pass from here: this tap was made before there was one
+      if (tap.sealing === "done") return {
+        ...plain, state: "pass_since", title: "This seal has a pass now", text: "Hold your phone to the seal again to check it.",
+        button: "How the seal works", leadsTo: "explanation",
+      };
+      if (!fresh) return { ...plain, ...earlier, ...contact, facts: facts(["Result then", "This seal had no pass"]) };
+      const now = { ...plain, ...contact, freshFor: FRESH_S - age };
+      return tap.sealing === "open" ? {
+        ...now, state: "sealing", title: "Sealing not finished",
+        text: "This seal is being put on a bottle and has no pass yet. Until that is done, it says nothing about the bottle.",
+      } : {
+        ...now, state: "no_pass", title: "This seal has no pass",
+        text: "The chip answers, but no bottle is recorded for it. Without a pass, the seal says nothing about the bottle.",
+      };
+    }
     default: return null;
   }
 }

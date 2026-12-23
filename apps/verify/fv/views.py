@@ -5,8 +5,8 @@ import json
 import re
 from urllib.parse import quote
 
-from fv.db import (events_for, get_passport, has_event_type, latest_scan_with_indicators, partner_pubkeys, passport_stats_confirmed,
-                   recent_confirmed_serials_for, seals_for)
+from fv.db import (ORIGIN_CHAIN, corrected_at, events_for, get_passport, has_event_type, latest_scan_with_indicators,
+                   partner_pubkeys, passport_stats_confirmed, recent_confirmed_serials_for, seals_for)
 from fv.enums import UNREGISTERED, EventType, Grade, Tamper, Tier
 from fv.proof import serial_hash, uid_hash
 
@@ -56,14 +56,15 @@ def uid_tail(uid_hex: str) -> str:
     return "…" + uid_hex[-2:].upper()
 
 
-def tap_view(row: dict, seal: dict | None) -> dict:
+def tap_view(row: dict, seal: dict | None, *, raw_uid: bool = False) -> dict:
+    """A stored tap as anyone with its id may see it. `raw_uid` (FV_EXPERT_API): the raw uid of a chip that has no seal yet,
+    which the certify page offers to attach. It is never shown once the chip has a seal, not even on an older tap."""
     return {
         "tapId": row["id"],
         "ts": row["ts"],
         "verdict": row["verdict"],
         "counter": row["ctr"],
-        # the raw uid only for an unassigned chip (the web offers to attach it); never for registered seals
-        "uid": row["uid_hex"] if row["verdict"] == UNREGISTERED else None,
+        "uid": row["uid_hex"] if raw_uid and seal is None and row["verdict"] == UNREGISTERED else None,
         "serial": row["serial"],
         "serialHash": h0x(serial_hash(row["serial"]).hex()) if row["serial"] else None,
         "uidHash": _uid_hash0x(row["uid_hex"]),
@@ -199,9 +200,11 @@ def passport_view(conn, serial: str) -> dict | None:
     return {
         "serial": p["serial"], "serialHash": h0x(p["serial_hash"]),
         "brand": p["brand"], "name": p["name"], "batch": p["batch"],
+        "concentration": p["concentration"], "volumeMl": p["volume_ml"],
         "asset": p["asset"], "issuer": p["issuer"], "issuerLabel": p["issuer_label"],
         "grade": Grade.VOID if p["void"] else p["grade"], "void": bool(p["void"]), "createdAt": p["created_at"],
-        "example": p["serial"] in EXAMPLE_SERIALS,
+        "correctedAt": corrected_at(conn, serial),
+        "example": p["serial"] in EXAMPLE_SERIALS, "testPhase": p["origin"] == ORIGIN_CHAIN,
         "seals": [seal_view(s) for s in seals],
         "sealStatus": seal_status,
         "stats": {**stats, "counter": counter},
@@ -221,9 +224,10 @@ GRADE_LETTERS = {Grade.A: "A", Grade.B: "B", Grade.C: "C", Grade.D: "D", Grade.V
 
 
 def passport_metadata(conn, serial: str, web_url: str) -> dict | None:
-    """Metaplex-style metadata JSON for the passport's Core asset (`uri`): name, image, link to the public page."""
+    """Metaplex-style metadata JSON for the passport's Core asset (`uri`): name, image, link to the public page. A pass of
+    our own has no such asset."""
     p = get_passport(conn, serial)
-    if not p:
+    if not p or p["origin"] != ORIGIN_CHAIN:
         return None
     grade = Grade.VOID if p["void"] else p["grade"]
     page = f"{web_url.rstrip('/')}/p/{quote(serial, safe='')}"

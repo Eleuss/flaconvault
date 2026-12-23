@@ -2,7 +2,7 @@
 
 How to program an NTAG 424 DNA sticker, bind it to a passport, read the indicator card and run the flows on real phones. The procedure that works comes first; what did not work is at the end.
 
-`/certify`, `/scan` and `/market` answer only on a web app with `NEXT_PUBLIC_EXPERT_PAGES=true` (`apps/web/.env.example` has it on for local work, production has it off). A tap (`/t`) and the passes (`/p`) work everywhere.
+`/certify`, `/scan` and `/market` answer only on a web app with `NEXT_PUBLIC_EXPERT_PAGES=true` and a verifier with `FV_EXPERT_API=true` (local work has both on, production has both off). `scripts/bind-chip.ts` and `scripts/seed-passports.ts` need that verifier too. A tap (`/t`) and the passes (`/p`) work everywhere.
 
 ## 0. HTTPS for the phone
 
@@ -17,7 +17,7 @@ Use the **NFC Developer App** (nfcdeveloper.com, Android and iOS) to write the s
 
 - URL: the web app's `/t`, for example `https://app.flaconvault.com/t`
 - mode: encrypted SUN (the tag sends `picc_data` and `cmac`), custom data empty
-- master key: the verifier's `FV_MASTER_KEY` (keep it in a secret store; it derives every sticker key)
+- master key: the verifier's newest chip key: the one with the highest number in `FV_MASTER_KEYS`, or `FV_MASTER_KEY` while that is empty (keep it in a secret store; it derives every sticker key)
 
 The verifier must then run with `FV_KEY_MODE=sdmbackend` and `FV_SDM_DERIVE=legacy` (the NFC Developer App / sdm-backend derivation) and decrypts each tap. Verified on 2026-10-06 with a real sticker bound to passport SN-2026-000006.
 

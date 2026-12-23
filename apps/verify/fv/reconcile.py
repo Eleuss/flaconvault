@@ -45,7 +45,7 @@ from fv import arweave, media_store, proof
 from fv.chain import (ORDER_LEN, DecodeError, Rpc, RpcError, decode_order, decode_passport, decode_registry, decode_scan_proof,
                       decode_seal, pda_passport, pda_registry, pda_scan, pda_seal, program_pubkey)
 from fv.config import Settings
-from fv.db import (Database, all_passports, all_seals, get_event, has_pending_events, onchain_scan_count, scan_events_to_reconcile,
+from fv.db import (Database, chain_passports, chain_seals, get_event, has_pending_events, onchain_scan_count, scan_events_to_reconcile,
                    set_chain_state, stale_pending_events, sync_escrow_counters, sync_registry_partners, transaction,
                    update_event_payload, upsert_escrow_order)
 from fv.service import apply_confirmed_scan
@@ -199,8 +199,8 @@ def reconcile_once(db: Database, settings: Settings, rpc: Rpc, *, ts: int | None
             seal_pda = pda_seal(pid, bytes.fromhex(ev["seal_uid_hash"]))
             work.append((ev, payload, seal_pda, counter, pda_scan(pid, seal_pda, counter)))
         summary["checked"] = len(work)
-        passports = all_passports(conn)
-        seals = all_seals(conn)
+        passports = chain_passports(conn)              # never our own passes: no network has a say in them
+        seals = chain_seals(conn)
         p_pdas = [pda_passport(pid, bytes.fromhex(p["serial_hash"])) for p in passports]
         s_pdas = [pda_seal(pid, bytes.fromhex(s["uid_hash"])) for s in seals]
 

@@ -293,13 +293,13 @@ def apply_confirmed_scan(conn, event: dict, attester: str | None, ts: int, chain
 
 def apply_relayed_scan(conn, event: dict, ts: int, *, drop_sighting: bool) -> None:
     """
-    State change of a public-record (relay) SCAN whose relay row is terminal (fv.relayer.settle_event; the event is
-    already `confirmed`, with the relay tx_sig when recorded): payload.confirmed from the signed FVSCAN2 fields
-    (source "fvscan2", no attester — the visitor is nobody's wallet), payload.tier/role from the message. A visitor scan
-    (actor NONE) and a RECIPIENT scan never change passport grade or void and credit no attester (D14); HOLDER, WALLET
-    and PARTNER scans (not signed by the P1 verifier) follow record_scan_v2's rule. The /t sighting of the same tap is
-    dropped when no TAP row of that counter can still record it (`drop_sighting`, fv.relayer.tap_live), so one tap is
-    not shown twice.
+    State change of a check without a wallet (a relay SCAN), run in the write transaction that stores it `confirmed`
+    (POST /api/verify; fv.relayer.settle_event does it for one an older build left pending): payload.confirmed
+    from the signed FVSCAN2 fields (source "fvscan2", no attester — the visitor is nobody's wallet), payload.tier/role
+    from the message. A visitor scan (actor NONE) and a RECIPIENT scan never change passport grade or void and credit no
+    attester (D14); HOLDER, WALLET and PARTNER scans (not signed by the P1 verifier) follow record_scan_v2's rule. The
+    /t sighting of the same tap is dropped when no TAP row of that counter can still record it (`drop_sighting`,
+    fv.relayer.tap_live), so one tap is not shown twice.
     """
     payload = json.loads(event.get("payload_json") or "{}")
     try:

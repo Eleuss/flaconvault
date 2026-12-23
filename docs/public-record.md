@@ -1,9 +1,39 @@
 # Public record (P1): binding technical spec
 
-Status: binding for phase P1 of "Relay and Register". Every builder follows this document. When code and this
-document disagree, this document wins until it is changed; the generated fixtures (`docs/vectors.json`,
-`docs/enums.json`) win over the hex in §5 only if the generator implements this text and the hex here was
-mistyped.
+## 0. Since December 2026: our own record first, a copy only where a pass asks for one
+
+This section changes what the sections below say. Where they differ, this one wins.
+
+- **Saved means saved with us.** A genuine tap and a condition check are `confirmed` entries in the verifier's own
+  database at that moment. Nothing waits for a network, and what happens there never changes whether something is saved.
+- **A copy is decided per pass:** `passports.chain_copy`, 0 for every pass. Only a scan of a pass with 1 gets a
+  `relay_tx` row (`relayer.relayable`, §9.4). Nothing sets it yet. `FV_RELAY_ENABLED` stays the kill switch above that.
+- **`record` in the API is our own entry** (`fv/record.py`): `{"state": "saved", "eventId": n, "purpose": "TAP" | "CHECK"}`,
+  or null when there is none (every verdict other than VALID, a scan that waits for a wallet). The object that §9.6 and
+  §9.9 call `record` is now called **`copy`**: same fields, null without a row. This holds for `POST /api/verify`,
+  `GET /api/verify/{eventId}/record`, `GET /api/tap/{tapId}` and `GET /t` as JSON.
+- **A phone never stays on the verifier.** Over the rate limit `GET /t` sends a browser to
+  `{FV_WEB_URL}/t?error=busy` with the tap's own parameters (the tap is unused), after an unexpected error to
+  `{FV_WEB_URL}/t?error=failed`. A link with a seal's parameters but no readable chip number was made by no chip of ours:
+  it goes to `{FV_WEB_URL}/t?error=not_recognised`, which warns the visitor. A caller that asks for JSON still gets 429, 500
+  or the INVALID result.
+- **The words of §10.2 are the P1 wording.** The pages for everybody have new ones, and no chain in them:
+  `apps/web/src/lib/seal-texts.ts`, `seal-result.ts`, `pass-history.ts` and `public-record.ts`. The strings about the
+  wallet flow still hold on the pages for partners.
+- **§10.3 is replaced for the pages for everybody:** `/t` shows no status of a copy and asks for nothing again after the
+  result. `/scan` gets its answer with the save and doesn't poll. `/scan`, `/certify`, `/market`, `/wallet` and the Solana
+  Action answer only with `NEXT_PUBLIC_EXPERT_PAGES=true`, and only then `/p/<serial>` names a copy, under "How this
+  record is kept" and only where there is one. TapGate works as described, plus the `error` answers above.
+
+What P1 brought on chain (the programs, FVSCAN2, HolderConfig, Holdings, the relayer) stays as described here and on
+devnet. The message format is untouched.
+
+---
+
+Status: binding for phase P1 of "Relay and Register", except where §0 changes it. Every builder follows this document.
+When code and this document disagree, this document wins until it is changed; the generated fixtures
+(`docs/vectors.json`, `docs/enums.json`) win over the hex in §5 only if the generator implements this text and the hex
+here was mistyped.
 
 P1 goal: every genuine iPhone tap of a FlaconVault seal can land in a public on-chain record without the visitor
 needing a wallet, an account, a fee or a signature. The verifier signs the scan (FVSCAN2); a separate fee-payer key
@@ -13,7 +43,8 @@ Not in P1 (P2 and later): `transfer_holding`, claims, FVMOVE1, pause/unpause, `r
 stub interface), the market seal lane, the Arweave mirror of relayed scans, v2 MINT/SEAL_ATTACH in
 `POST /api/events`, a sealing script, mainnet. The Holding layout already carries the fields those phases need.
 
-Words: **visitor** = actor kind NONE. **holder** = HOLDER or WALLET. **relay scan** = a scan sent by the relayer.
+Words: **visitor** = actor kind NONE. **holder** = HOLDER or WALLET. **relay scan** = a scan without a
+wallet (`anchor` "relay"); on a pass with a copy the relayer sends it.
 **v1** = FVSCAN1 / `record_scan` / ScanProof, which stays exactly as it is.
 
 ---
@@ -760,6 +791,8 @@ build, whose rows fall back to the current key and have no earlier attempts.
 
 ### 9.4 Queueing (`fv/relayer.py`, called inside the existing write transactions)
 
+Only for scans of a pass with a copy (§0).
+
 `queue_scan(conn, settings, *, event, seal, counter, purpose, actor_kind, ts, due_at, bundle_fields) -> row` builds
 the v2 bundle and FVSCAN2, signs it (D13), and inserts one row whose status is decided in this order:
 1. `FV_RELAY_ENABLED` false → `failed`, reason `relay_off` (the message is still built and signed).
@@ -884,6 +917,8 @@ rows wait and expire at their deadline); a `cluster_tag` ≠ `FV_CLUSTER` stops 
 
 ### 9.6 Record states (API) and reasons
 
+The states of the copy, called `copy` in the API since §0.
+
 | `relay_tx.status` | API `record.state` | reasons |
 |---|---|---|
 | `queued`, `sending` | `pending` | – |
@@ -908,6 +943,9 @@ Pure function, raises on anything else:
 P2 extends this list; nothing else may be signed by the relayer.
 
 ### 9.8 Event and state invariants
+
+Since §0 a relay CHECK is stored `confirmed`, with `apply_relayed_scan` in the same transaction; its row only adds the
+`tx_sig` when it is recorded.
 
 - TAP: the `/t` sighting event (status `confirmed`, no `tx_sig`, as today). When recorded: `tx_sig` = the relay
   signature and the payload gains `anchor: "relay"`, `purpose: "TAP"`, `actorKind: "NONE"`, `msgHex` (FVSCAN2),
@@ -1011,6 +1049,8 @@ row in the `docs/deploy.md` web table is written by the verify group exactly as:
 ```
 
 ### 10.2 Exact user-facing strings
+
+The P1 wording. The pages for everybody have other words now (§0).
 
 Put them in one module (e.g. `src/lib/public-record.ts`); the lines of the wallet flow (inside Advanced, and its place
 note), which may name the wallet, stay with that flow (`src/lib/scan-steps.ts`). Characters: `…` is U+2026, `✓`

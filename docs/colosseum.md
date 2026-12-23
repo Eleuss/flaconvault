@@ -1,5 +1,7 @@
 # Colosseum — Einreichung (Checkliste)
 
+Stand der Einreichung: Oktober 2026, seitdem unverändert. Seit Dezember 2026 sind die Wallet-Seiten der Live-Seite aus (`NEXT_PUBLIC_EXPERT_PAGES`, siehe `docs/deploy.md`), und mit ihnen „Check live on-chain“ auf der Pass-Seite. Ist der Schalter an, steht der Vergleich dort unter „How this record is kept“ und heißt „Compare the copy with our record“.
+
 Plattform: https://arena.colosseum.org (Login, dann „Projects“ → „Create project“). Felder können sich im Detail unterscheiden; das hier ist die Vorbereitung, damit jede Angabe griffbereit ist. Feature-Freeze Mi 07.10., Abgabe Sa 10.10. (Stand der Links: 16.10.)
 
 Die Spalte „Eintrag“ ist der Text, der ins (englische) Formular kommt; Platzhalter (Videos, Team, Logo) vor dem Absenden ersetzen.

@@ -5,6 +5,7 @@ import { passportPda } from "@/lib/flacon";
 import { ensureAtaIx, escrowIx, escrowProgram, fetchConfig, fetchOrder, fetchOrders, OrderState, type OrderView } from "@/lib/escrow";
 import { formatUsdc, isValidSerial } from "@/lib/escrow-rules";
 import { SOLANA_RPC, VERIFY_URL } from "@/lib/config";
+import { expertOnly } from "@/lib/expert-only";
 import { ACTIONS_HEADERS, actionJson } from "./headers";
 
 /**
@@ -15,7 +16,7 @@ import { ACTIONS_HEADERS, actionJson } from "./headers";
  */
 const GRADES = ["A", "B", "C", "D", "VOID"];
 
-export async function OPTIONS() { return new NextResponse(null, { status: 204, headers: ACTIONS_HEADERS }); }
+export const OPTIONS = expertOnly(() => new NextResponse(null, { status: 204, headers: ACTIONS_HEADERS }));
 
 async function resolveOrder(req: NextRequest, connection: Connection): Promise<{ order: OrderView | null; why: string | null }> {
   const program = escrowProgram(connection);
@@ -43,7 +44,7 @@ async function passportTitle(o: OrderView): Promise<{ serial: string | null; tit
   return { serial: hit.serial, title: p ? `${p.brand} · ${p.name} · Grade ${GRADES[p.void ? 4 : p.grade]}` : null };
 }
 
-export async function GET(req: NextRequest) {
+export const GET = expertOnly(async (req: NextRequest) => {
   const origin = req.nextUrl.origin;
   let title = "FlaconVault · Reserve passport", description = "Sealed bottle with passport. USDC goes into the escrow vault and is released only after a matching receipt scan.";
   let href: string | null = null, label = "Not available";
@@ -61,9 +62,9 @@ export async function GET(req: NextRequest) {
     type: "action", icon: `${origin}/icon.svg`, title, description, label, disabled: !href,
     links: href ? { actions: [{ type: "transaction", label, href }] } : undefined,
   });
-}
+});
 
-export async function POST(req: NextRequest) {
+export const POST = expertOnly(async (req: NextRequest) => {
   try {
     const { account } = (await req.json()) as { account: string };
     const buyer = new PublicKey(account);
@@ -91,4 +92,4 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return actionJson({ message: (e as Error).message }, 400);
   }
-}
+});

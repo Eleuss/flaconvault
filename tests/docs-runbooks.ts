@@ -48,7 +48,7 @@ describe("runbooks match the code", () => {
   });
 
   it("the replay check replays the sticker's SUN URL, not the stored result page", () => {
-    const replay = lines().filter(({ text }) => /Repeated tap/.test(text) && /URL/.test(text));
+    const replay = lines().filter(({ text }) => /Repeated tap|not a new tap/.test(text) && /URL/.test(text));
     expect(replay.length).to.be.greaterThan(2);
     for (const { where, text } of replay) {
       expect(text, where).to.match(/picc_data/);
@@ -160,10 +160,10 @@ describe("runbooks match the code", () => {
   });
 
   it("the certification scene is a certified scan (the tier 3/4 scan page), not the tap page's owner scan", () => {
-    // the code the docs rely on: "Check condition" (tapLanding) carries no tier, scan-flow certifies only tier 3/4, and
+    // the code the docs rely on: the condition check from /t (conditionCheckHref) carries no tier, scan-flow certifies only tier 3/4, and
     // /certify's "Go to scan" opens the tier 4 page
     const format = read("apps/web/src/lib/format.ts");
-    const landing = format.slice(format.indexOf("export function tapLanding"), format.indexOf("export function verdictText"));
+    const landing = format.slice(format.indexOf("export function conditionCheckHref"), format.indexOf("export function verdictText"));
     expect(landing).to.include("/scan?adopt=").and.not.to.match(/tier=/);
     expect(read("apps/web/src/components/scan-flow.tsx")).to.match(/const certified = qTier === Tier\.CERTIFIED \|\| qTier === Tier\.BIRTH;/);
     expect(read("apps/web/src/components/certify-console.tsx")).to.match(/href=\{`\/scan\?role=4&tier=4&site=\$\{form\.siteId\}`\}[^\n]*Go to scan/);
@@ -179,8 +179,8 @@ describe("runbooks match the code", () => {
     expect(iphone.indexOf("WalletConnect →")).to.be.lessThan(iphone.indexOf('"Start session"'));
     expect(iphone.indexOf('"Start session"')).to.be.lessThan(iphone.indexOf("tap the Tom Ford tag"));
     // hardware-day.md §7 says where certified scans start on iPhone
-    const hw = read("docs/hardware-day.md").split("\n").find((l) => /"Check condition" on `\/t` always makes an owner, seller or buyer scan/.test(l)) ?? "";
-    expect(hw, "hardware-day.md: Check condition is never certified").to.match(/tier ≤ 2/).and.to.match(/"Go to scan"/).and.to.match(/WalletConnect/);
+    const hw = read("docs/hardware-day.md").split("\n").find((l) => /"Check the bottle's condition" on `\/t` always makes an owner, seller or buyer scan/.test(l)) ?? "";
+    expect(hw, "hardware-day.md: the check from the tap page is never certified").to.match(/tier ≤ 2/).and.to.match(/"Go to scan"/).and.to.match(/WalletConnect/);
   });
 
   it("WalletConnect is documented as required for certified scans on iPhone (the scan page's partner wallet gate)", () => {

@@ -17,7 +17,8 @@ from fv import arweave, relayer, routes_admin, routes_api, routes_chain, routes_
 from fv.bodylimit import BodySizeLimit
 from fv.chain import Rpc, decode_registry, pda_registry
 from fv.config import Settings, settings_from_env
-from fv.db import Database, get_chain_state
+from fv.db import Database, get_chain_state, replace_placeholder_shop
+from fv.ratelimit import forget_idle
 from fv.reconcile import reconcile_once
 from fv.seed import count_seed_rows, run_seed
 
@@ -63,8 +64,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await asyncio.sleep(min(5, interval))
         last_probe: float | None = None
         while True:
+            forget_idle(app)                                                 # addresses the rate limits no longer need
             t = asyncio.get_running_loop().time()
-            if arweave.enabled(settings) and (last_probe is None or t - last_probe >= ARWEAVE_PROBE_S):
+            archiving = settings.program_id and arweave.enabled(settings)    # reconcile_once archives only with both
+            if archiving and (last_probe is None or t - last_probe >= ARWEAVE_PROBE_S):
                 last_probe = t
                 try:   # Irys balance (read-only) → /health, so an unfunded or drained wallet is visible before uploads fail
                     await asyncio.to_thread(arweave.probe, settings)
@@ -101,6 +104,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not settings.admin_token:
             log.info("FV_ADMIN_TOKEN not set: POST /api/reconcile is disabled (the background loop still runs)")
         db.init()
+        if not settings.seed_enabled:
+            with db.connect() as conn:
+                renamed = replace_placeholder_shop(conn)
+            if renamed:
+                log.info("placeholder shop name replaced by our own on %s passes", renamed)
         problem = simulator_key_problem(settings, db, app.state.rpc)
         if problem:
             raise RuntimeError("refusing to start: " + problem)
@@ -123,18 +131,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 log.warning("database holds %s events from the demo seed (fake txSigs / seed-signed scans) although this is "
                             "not a demo deployment — review POST /api/admin/purge-seed (dry run), then apply it", leftover)
         task = None
-        if settings.program_id and settings.reconcile_interval_s > 0:
+        if settings.reconcile_interval_s > 0:
             task = asyncio.create_task(reconcile_loop(app))
-            log.info("reconcile loop every %ss against %s (program %s)", settings.reconcile_interval_s, settings.solana_rpc, settings.program_id)
+            if settings.program_id:
+                log.info("reconcile loop every %ss: on-chain checks against %s (program %s) and the clean-up of photos "
+                         "nobody references", settings.reconcile_interval_s, settings.solana_rpc, settings.program_id)
+            else:
+                log.info("reconcile loop every %ss: only the clean-up of photos nobody references (no FV_PROGRAM_ID, so no "
+                         "on-chain checks)", settings.reconcile_interval_s)
         else:
-            log.info("reconcile loop disabled (%s)", "no FV_PROGRAM_ID" if not settings.program_id else "FV_RECONCILE_INTERVAL_S=0")
+            log.info("reconcile loop disabled (FV_RECONCILE_INTERVAL_S=0): photos nobody references are not deleted")
         relay_task = None
         if settings.relay_enabled and settings.program_id:      # check_startup refused anything incomplete
             relay_task = asyncio.create_task(relay_loop(app))
-            log.info("public-record relay on (%s, program %s, fee payer %s)", settings.cluster, settings.program_id,
-                     settings.relayer_pubkey)
+            log.info("public-record relay on (%s, program %s, fee payer %s): scans of passes with a copy are sent",
+                     settings.cluster, settings.program_id, settings.relayer_pubkey)
         else:
-            log.info("public-record relay off (FV_RELAY_ENABLED=false): relay scans are kept off chain")
+            log.info("public-record relay off (FV_RELAY_ENABLED=false): no scan is copied, all are saved in our database")
         try:
             yield
         finally:

@@ -273,7 +273,7 @@ function markChained(w: World) {
       { name: "ci red", prep: (w) => editState(w, (s) => { for (const r of s.ci[w.sha]) r.conclusion = "failure"; }), msg: /Tests auf GitHub sind rot/ },
       { name: "ci missing", prep: (w) => editState(w, (s) => { s.ci = {}; }), msg: /noch keinen Testlauf/ },
       { name: "ci running", prep: (w) => editState(w, (s) => { s.ci[w.sha] = [{ databaseId: 9, status: "in_progress", conclusion: "", event: "push", headSha: w.sha }]; }), msg: /laufen noch/ },
-      { name: "relay on", prep: (w) => editState(w, (s) => { s.vars.FV_RELAY_ENABLED = "true"; }), msg: /Relay ist auf Railway schon an/ },
+      { name: "relay on", prep: (w) => editState(w, (s) => { s.vars.FV_RELAY_ENABLED = "true"; }), msg: /Ausschalten: railway variable set FV_RELAY_ENABLED=false --service verify/ },
       { name: "relay On", prep: (w) => editState(w, (s) => { s.vars.FV_RELAY_ENABLED = " On "; }), msg: /Relay ist auf Railway schon an/ },
       { name: "relay sealed", prep: (w) => editState(w, (s) => { s.vars.FV_RELAY_ENABLED = null; }), msg: /versiegelt/ },
     ];
@@ -326,7 +326,7 @@ function markChained(w: World) {
     expect(s.verifier.build).to.equal(w.sha);
     expect(s.verifier.relayEnabled).to.equal(false);
     expect(s.web.deploys).to.equal(1);
-    expect(r.out).to.match(/Verifier läuft mit [0-9a-f]{7}, Relay aus/).and.to.match(/Nächster Schritt: zsh scripts\/p1-rollout\.sh chain/);
+    expect(r.out).to.match(/Verifier läuft mit [0-9a-f]{7}, Relay aus/).and.to.match(/Für einen neuen Stand war das alles/);
     expect(fs.existsSync(path.join(w.home, "flaconvault-rollout/deployed", w.sha))).to.equal(true);
     expectNoSecrets(w, r);
 
@@ -576,7 +576,7 @@ function markChained(w: World) {
     expect(s.balances[gen.pub]).to.equal(500_000_000);
     expect(c.find((x) => /^solana transfer/.test(x))).to.include(` ${gen.pub} `);
     expect(r.out).to.include(`Relayer: ${gen.pub}, Guthaben 0,5 SOL`).and.to.match(/npm run verify-pass -- --rpc "\$FV_ROLLOUT_RPC" --serial <seriennummer>/)
-      .and.to.match(/Saved to the public record/);
+      .and.to.match(/passports\.chain_copy = 1/);
     expectNoSecrets(w, r);
 
     const again = await run(w, ["relay"]);

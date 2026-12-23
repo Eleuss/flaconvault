@@ -2,64 +2,59 @@
 @tailwind components;
 @tailwind utilities;
 
+/* The marketplace's palette (flaconvault.com): cream ground, ink type, sage for actions. Light only. */
 :root {
-  --bg: #fbfbf9;
-  --surface: #ffffff;
-  --ink: #171c19;
-  --muted: #5d675f;
-  --line: #d9ded9;
-  --amber: #a6651b;
-  --forest: #1f4b3b;
-  --ok: #2f7a4f;
-  --warn: #b7791f;
-  --bad: #b3261e;
-  --none: #8a938c;
+  --bg: #f5f2ec;
+  --surface: #fbf9f5; /* cards, footer */
+  --second: #ece7dd; /* quiet buttons and chips */
+  --ink: #141414;
+  --muted: #4a4a46;
+  --line: #e2ddd3;
+  --sage: #4e6346; /* main buttons, white label */
+  --sage-hover: #475940;
+  --link: #566e4e;
+  /* Status: always with an icon and a label, never colour alone, never sage. */
+  --ok: #176b3c;
+  --ok-tint: #e3f0e7;
+  --warn: oklch(0.55 0.13 62);
+  --warn-tint: oklch(0.965 0.04 80);
+  --bad: #8b1a1a;
+  --bad-tint: #f6e3e1;
+  --none: #3d3a35;
+  --none-tint: #e9e4da;
   color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #121513;
-    --surface: #181c19;
-    --ink: #ecefec;
-    --muted: #9aa49c;
-    --line: #2a302c;
-    --amber: #d08a3a;
-    --forest: #7fb59c;
-    --ok: #63b083;
-    --warn: #d8a34a;
-    --bad: #e0685f;
-    --none: #6f7872;
-    color-scheme: dark;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #121513; --surface: #181c19; --ink: #ecefec; --muted: #9aa49c; --line: #2a302c;
-  --amber: #d08a3a; --forest: #7fb59c; --ok: #63b083; --warn: #d8a34a; --bad: #e0685f; --none: #6f7872;
-  color-scheme: dark;
-}
 
-html { background: var(--bg); }
-body { color: var(--ink); background: var(--bg); font-feature-settings: "ss01", "cv11"; -webkit-font-smoothing: antialiased; }
+html { background: var(--bg); text-rendering: optimizeLegibility; }
+body { color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, li, dt, dd, summary { text-wrap: balance; }
+:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--link); }
+
 .container-page { @apply mx-auto w-full max-w-page px-4 sm:px-6; }
-.eyebrow { @apply text-[11px] font-semibold uppercase tracking-[0.18em] text-muted; }
-.hairline { @apply border-t border-line; }
+/* Header and footer: as wide as the marketplace's. */
+.container-wide { @apply mx-auto w-full max-w-[1440px] px-4 md:px-6 lg:px-16; }
+/* One message or one pass: a single column, made for a phone. */
+.container-narrow { @apply mx-auto w-full max-w-[32rem] px-4; }
+.headline { font-weight: 500; letter-spacing: -0.03em; }
+.eyebrow { @apply text-sm text-muted; }
 .tabular { font-variant-numeric: tabular-nums; }
-.btn { @apply inline-flex items-center justify-center gap-2 rounded-full border border-ink bg-ink px-5 py-2.5 text-sm font-medium text-bg transition hover:opacity-90 active:translate-y-px disabled:opacity-40 disabled:pointer-events-none; }
-.btn-outline { @apply inline-flex items-center justify-center gap-2 rounded-full border border-line bg-transparent px-5 py-2.5 text-sm font-medium text-ink transition hover:border-ink active:translate-y-px disabled:opacity-40 disabled:pointer-events-none; }
-.btn-sm { @apply px-3.5 py-1.5 text-xs; }
+.btn { @apply inline-flex h-11 items-center justify-center gap-2 rounded-full bg-sage px-5 text-base font-medium text-white transition-colors hover:bg-sage-hover disabled:pointer-events-none disabled:opacity-40; }
+/* The second button: a grey fill without an outline. */
+.btn-outline { @apply inline-flex h-11 items-center justify-center gap-2 rounded-full bg-second px-5 text-base font-medium text-ink transition-colors hover:bg-line disabled:pointer-events-none disabled:opacity-40; }
+.btn-sm { @apply h-9 px-4 text-sm; }
 .card { @apply rounded-2xl border border-line bg-surface; }
-.link { @apply underline decoration-line underline-offset-4 transition hover:decoration-ink; }
+.link { @apply text-link underline decoration-1 underline-offset-4 hover:decoration-2; }
 .mono { @apply font-mono text-[12px] tracking-tight; }
 @media (prefers-reduced-motion: no-preference) {
   .page-in { animation: fade-in 420ms cubic-bezier(0.16, 1, 0.3, 1) both; }
   @keyframes fade-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 }
 
-/* wallet adapter button → house style */
-.wallet-adapter-button-trigger { background: var(--ink) !important; color: var(--bg) !important; border-radius: 9999px !important; height: 34px !important; font-size: 12px !important; font-family: inherit !important; padding: 0 14px !important; }
-.wallet-adapter-button-trigger:hover { opacity: 0.9; }
+/* wallet adapter button (expert pages) in the house style */
+.wallet-adapter-button-trigger { background: var(--sage) !important; color: #fff !important; border-radius: 9999px !important; height: 36px !important; font-size: 14px !important; font-family: inherit !important; padding: 0 16px !important; }
+.wallet-adapter-button-trigger:hover { background: var(--sage-hover) !important; }
 .wallet-adapter-modal-wrapper { background: var(--surface) !important; color: var(--ink) !important; border: 1px solid var(--line); }
-.wallet-adapter-modal-title { color: var(--ink) !important; font-family: var(--font-instrument), serif !important; font-weight: 400 !important; }
+.wallet-adapter-modal-title { color: var(--ink) !important; font-family: inherit !important; font-weight: 500 !important; }
 .wallet-adapter-modal-list .wallet-adapter-button { color: var(--ink) !important; font-family: inherit !important; }
 .wallet-adapter-modal-list .wallet-adapter-button:hover { background: var(--bg) !important; }
 .wallet-adapter-modal-button-close { background: var(--line) !important; }

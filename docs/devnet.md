@@ -26,7 +26,7 @@ Read on 2026-11-19 from the registry account (`solana account 4JPPCBA7DpbmfDsq1o
 | authority | the deploy wallet `Bsy5DFxt…` |
 | server keys | key id `1`, public key `0f5b0efa6284cee08eb3ca19493be2391e86e902bce6d94fb8e47f157d068690`, revoked on 2026-10-16 (`valid_to 1792176384`); key id `2`, public key `9b624959863b2adb657ca82927fd11b7fc46b3399a9bb43064397ec3b5d5f0ff`, `valid_from 0`, `valid_to 0` (open-ended). The production verifier's `GET /health` must report the valid key (`keyId`, `pubkeyHex`) |
 | partners | `Bsy5DFxtugs5PGqjF8ADrPYm7kt89dFpwEe9hTZokpFy` (deploy wallet) · `JSMC3U7YqEwfvJMzsKEm17Uk1jspegk1L6KsE1nKiob` (a test partner wallet added with `scripts/add-partner.ts`). No longer partners: `AciBj4mKqxhPDF7KRYqvpGt8EZm75b582dumVmTv2LJ1` (**Dev wallet A, a demo keypair held in browser `localStorage`**: treat it as public) and the test wallets `3HTM8mzTWe7aPcQY2Jf1QB38anr4G19v8eWjY7rU5RNC`, `5AhqcuywyxWNVhv8DPSHKdefKhYrFAdM9Q9ziZexpRvV` |
-| site 1 | `Parfümerie X, Düsseldorf` |
+| site 1 | `Parfümerie X, Düsseldorf` (an invented shop from the first demo; the name is in the registry on devnet) |
 | site 2 | `FlaconVault Vault, Wickede` |
 
 A partner can mint passports and certify scans, so a partner key held in a browser is a demo shortcut, not a production setup. With the current programs it can be removed (`npx tsx scripts/partner.ts remove <pubkey>`), see [Upgrading devnet](#upgrading-devnet).
@@ -171,7 +171,8 @@ accounts). Operator steps, from the upgrade/registry authority wallet:
 ## Public record (P1) rollout
 
 The owner's steps for [`public-record.md`](public-record.md) §11, from the upgrade/registry authority wallet. Builders
-and CI never run them.
+and CI never run them. They were done in November 2026. Since December 2026 no tap is copied unless its pass has a copy
+(`passports.chain_copy`, 0 for every pass), so a normal release needs only the first command, with the relay off.
 
 **Owner path: `scripts/p1-rollout.sh`**, one command per step, each also with `--dry-run` (checks and plan, no change):
 

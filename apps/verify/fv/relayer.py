@@ -1,8 +1,13 @@
 """
-Public-record relay (docs/public-record.md §9.4–9.8) — the first code in fv that sends transactions.
+Public-record relay (docs/public-record.md §9.4–9.8): copies of scans on Solana — the first code in fv that sends
+transactions.
 
-The verifier signs a scan as FVSCAN2 (once, when its relay_tx row is created: D13) and the relayer key
-(FV_RELAYER_KEY, fee payer only, no program authority) sends
+A copy is decided per pass (passports.chain_copy, default 0), and only scans of a pass with a copy get a relay_tx row
+(relayable). Every other tap or check is an entry in our own database and nothing more: no row, nothing sent. Either is
+saved (fv.record) the moment it is stored, whatever becomes of its copy here.
+
+For a pass with a copy, the verifier signs the scan as FVSCAN2 (once, when its relay_tx row is created: D13) and the
+relayer key (FV_RELAYER_KEY, fee payer only, no program authority) sends
 
     [SetComputeUnitLimit, SetComputeUnitPrice, Ed25519(scan key, FVSCAN2), record_scan_v2(key_id)]
 
@@ -139,7 +144,7 @@ def was_sent(row: dict | None) -> bool:
 
 
 def row_for_tap(conn, seal_uid_hash: str, counter: int) -> dict | None:
-    """What a tap's public record is: its live row (the CHECK's once it replaced the TAP), else its newest other row."""
+    """The row of a tap's copy: its live row (the CHECK's once it replaced the TAP), else its newest other row."""
     return live_row(conn, seal_uid_hash, counter) or _row(conn.execute(
         "SELECT * FROM relay_tx WHERE kind='scan' AND ref=? AND status!='replaced' ORDER BY id DESC LIMIT 1",
         (scan_ref(seal_uid_hash, counter),)).fetchone())
@@ -150,8 +155,9 @@ def row_for_event(conn, event_id: int) -> dict | None:
                              (event_id,)).fetchone())
 
 
-def record_view(row: dict | None, settings: Settings) -> dict | None:
-    """The API record object (§9.9): dueAt only while pending, txSig only when recorded, reason only for over_cap/failed."""
+def copy_view(row: dict | None, settings: Settings) -> dict | None:
+    """The API's `copy` object (§9.9): dueAt only while pending, txSig only when recorded, reason only for over_cap/failed.
+    None without a row: scans of a pass without a copy never get one."""
     if row is None or row["status"] == "replaced":
         return None
     state = API_STATE[row["status"]]
@@ -174,11 +180,14 @@ def visitor_cap_full(conn, seal_uid_hash: str, purpose: int, now: int) -> bool:
 
 
 def relayable(conn, seal: dict) -> bool:
-    """No row for a passport the verifier knows is void, a dead seal, an unregistered tag or a seal kind v2 cannot name."""
+    """
+    May a scan of this seal get a row? Only on a pass with a copy (passports.chain_copy = 1). Never for a passport the
+    verifier knows is void, a dead seal, an unregistered tag or a seal kind v2 cannot name.
+    """
     if not seal or seal.get("dead") or int(seal.get("kind", -1)) not in (SealKind.BOX, SealKind.NECK):
         return False
-    p = conn.execute("SELECT grade, void FROM passports WHERE serial=?", (seal["serial"],)).fetchone()
-    return bool(p) and not p["void"] and int(p["grade"]) != Grade.VOID
+    p = conn.execute("SELECT grade, void, chain_copy FROM passports WHERE serial=?", (seal["serial"],)).fetchone()
+    return bool(p) and bool(p["chain_copy"]) and not p["void"] and int(p["grade"]) != Grade.VOID
 
 
 # ---------- signing (D13: once, when the row is created) ----------
@@ -216,8 +225,8 @@ def queue_scan(conn, settings: Settings, *, event: dict | None, seal: dict, coun
     Insert the relay row of a scan inside the caller's write transaction (§9.4) and settle its event if the row is
     terminal right away. The message is signed here unless the caller signed it already (`signed`, e.g. a CHECK whose
     event payload carries it). Status, in this order: FV_RELAY_ENABLED false → failed/relay_off (still built and
-    signed); visitor cap → over_cap/seal_daily; otherwise queued. None (no row) for a void passport, a dead seal or an
-    unregistered tag.
+    signed); visitor cap → over_cap/seal_daily; otherwise queued. None (no row, nothing signed here) when the scan gets
+    no copy (relayable): the usual case, a pass without one; the caller then has only its own event to look after.
     """
     if not relayable(conn, seal):
         return None
@@ -267,10 +276,9 @@ def settle_event(conn, row: dict, now: int) -> None:
     The SCAN event of a row that just became terminal (inside the caller's write transaction):
       * TAP: the /t sighting stays as it is; once recorded it gains tx_sig and the FVSCAN2 detail (anchor, purpose,
         actorKind, msgHex, bundleHash, bundleV2), so it counts in onChainScanCount like the chain's scan_count;
-      * CHECK (its own pending event): confirmed — with tx_sig when recorded, without when over_cap / failed (a genuine
-        off-chain scan, never `failed`) — then service.apply_relayed_scan (no grade change for a visitor). The /t
-        sighting of the same tap is dropped unless a TAP row of that counter can still record it (queued, sending,
-        recorded): one physical tap shows once, as on the v1 path;
+      * CHECK: saved and `confirmed` since it was made (POST /api/verify), so it only gains tx_sig once recorded and
+        nothing when over_cap / failed. A check that a build before December 2026 left pending is confirmed here, with
+        service.apply_relayed_scan;
       * a TAP that ends without being recorded while a confirmed relay CHECK of the same tap exists (the CHECK was over
         cap and kept the TAP) drops its sighting the same way.
     """
@@ -295,11 +303,11 @@ def settle_event(conn, row: dict, now: int) -> None:
             if check is not None:
                 drop_superseded_sighting(conn, ev["serial"], ev["seal_uid_hash"], int(row["counter"]), int(check["id"]))
         return
-    if ev["status"] != "pending":
-        return
-    conn.execute("UPDATE events SET status='confirmed', tx_sig=? WHERE id=? AND status='pending'",
-                 (row["sig"] if recorded else None, ev["id"]))
-    apply_relayed_scan(conn, get_event(conn, ev["id"]), int(now), drop_sighting=not tap_live(conn, row["ref"]))
+    if recorded:
+        conn.execute("UPDATE events SET tx_sig=? WHERE id=?", (row["sig"], ev["id"]))
+    if ev["status"] == "pending":                       # stored by a build that confirmed a check only with its copy
+        conn.execute("UPDATE events SET status='confirmed' WHERE id=?", (ev["id"],))
+        apply_relayed_scan(conn, get_event(conn, ev["id"]), int(now), drop_sighting=not tap_live(conn, row["ref"]))
 
 
 def tap_live(conn, ref: str) -> bool:

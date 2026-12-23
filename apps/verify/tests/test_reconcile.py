@@ -160,7 +160,7 @@ def test_registry_and_sites(chain_client):
     r = c.get("/api/registry").json()
     assert r["source"] == "fallback" and r["programId"] == PROGRAM_ID and r["authority"] is None and r["serverKeys"] == []
     assert str(ISSUER) in r["partners"]
-    assert c.get("/api/sites").json() == [{"siteId": 1, "label": "Parfümerie X, Düsseldorf"}, {"siteId": 2, "label": "FlaconVault Vault, Wickede"}]
+    assert c.get("/api/sites").json() == [{"siteId": 1, "label": "FlaconVault"}, {"siteId": 2, "label": "FlaconVault Vault, Wickede"}]
     # chain
     key = {"keyId": 1, "pubkeyHex": "8ddafff75fe35b174d24fca867f796bc253e32363a456f3486214f01c457ee01", "validFrom": 0, "validTo": 4102444800}
     rpc.accounts[str(pda_registry(PROGRAM_ID))] = registry_bytes(authority=ISSUER, keys=[key], partners=[ISSUER],

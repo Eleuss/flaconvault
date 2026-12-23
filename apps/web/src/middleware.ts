@@ -19,7 +19,10 @@ export function middleware(req: NextRequest) {
   const newOrigin = process.env.NEXT_PUBLIC_CANONICAL_ORIGIN ?? "";
   const host = req.headers.get("host") ?? "";
   if (!newOrigin || host !== OLD_HOST || keepsOrigin(req.method, req.nextUrl.pathname)) return NextResponse.next();
-  const url = new URL(req.nextUrl.pathname + req.nextUrl.search, newOrigin);
+  // set on the new origin, never resolved against it: a path such as "//example.org" would be read as another host
+  const url = new URL(newOrigin);
+  url.pathname = req.nextUrl.pathname;
+  url.search = req.nextUrl.search;
   return NextResponse.redirect(url, 308);
 }
 

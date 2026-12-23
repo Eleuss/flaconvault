@@ -12,6 +12,10 @@ from fv.proof import serial_hash, uid_hash
 
 _UID_RE = re.compile(r"^[0-9A-Fa-f]{14}$")
 
+# Sample and test passes that exist in the live database: the three of the demo seed (docs/seed/passports.json) and
+# SN-2026-000099, a test pass. They look like any other pass, so the web is told which ones they are. A fixed list.
+EXAMPLE_SERIALS = frozenset({"SN-2026-000001", "SN-2026-000002", "SN-2026-000003", "SN-2026-000099"})
+
 
 def h0x(h: str | None) -> str | None:
     return None if h is None else ("0x" + h.lower())
@@ -197,6 +201,7 @@ def passport_view(conn, serial: str) -> dict | None:
         "brand": p["brand"], "name": p["name"], "batch": p["batch"],
         "asset": p["asset"], "issuer": p["issuer"], "issuerLabel": p["issuer_label"],
         "grade": Grade.VOID if p["void"] else p["grade"], "void": bool(p["void"]), "createdAt": p["created_at"],
+        "example": p["serial"] in EXAMPLE_SERIALS,
         "seals": [seal_view(s) for s in seals],
         "sealStatus": seal_status,
         "stats": {**stats, "counter": counter},
@@ -208,6 +213,7 @@ def passport_view(conn, serial: str) -> dict | None:
 def passport_list_view(rows: list[dict]) -> list[dict]:
     return [{"serial": r["serial"], "brand": r["brand"], "name": r["name"],
              "grade": Grade.VOID if r["void"] else r["grade"], "void": bool(r["void"]),
+             "example": r["serial"] in EXAMPLE_SERIALS,
              "scanCount": int(r["scan_count"] or 0), "lastEventTs": r["last_event_ts"]} for r in rows]
 
 

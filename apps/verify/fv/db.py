@@ -60,8 +60,9 @@ def migrate(conn: sqlite3.Connection, schema: str) -> None:
     Bring a database created by an older schema.sql up to date (CREATE TABLE IF NOT EXISTS never alters a table):
       * taps.adopt_hash / taps.adopted_at (one-time /t adoption tokens),
       * events.status CHECK constraint gains 'reported' — SQLite cannot alter a CHECK, so the table is rebuilt,
-      * relay_tx.server_pubkey (the scan key that signed a row; rows of an earlier P1 build have none).
-      * relay_tx.earlier_sigs (the attempts a row sent and gave up on; none for rows of an earlier P1 build).
+      * relay_tx.server_pubkey (the scan key that signed a row; rows of an earlier P1 build have none),
+      * relay_tx.earlier_sigs (the attempts a row sent and gave up on; none for rows of an earlier P1 build),
+      * passports.chain_copy (is this pass copied to Solana? 0 for every pass that was there before the column).
     New tables (relay_tx, relay_budget: the public-record relay) otherwise need nothing here: schema.sql creates them
     with CREATE TABLE IF NOT EXISTS before this runs. Idempotent; a no-op on a fresh database.
     """
@@ -73,6 +74,8 @@ def migrate(conn: sqlite3.Connection, schema: str) -> None:
     for col in ("server_pubkey", "earlier_sigs"):
         if col not in relay_cols:
             conn.execute(f"ALTER TABLE relay_tx ADD COLUMN {col} TEXT")
+    if "chain_copy" not in {r["name"] for r in conn.execute("PRAGMA table_info(passports)").fetchall()}:
+        conn.execute("ALTER TABLE passports ADD COLUMN chain_copy INTEGER NOT NULL DEFAULT 0")
     row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='events'").fetchone()
     if row and "'reported'" not in row["sql"]:
         m = re.search(r"CREATE TABLE IF NOT EXISTS events \((.*?)\n\);", schema, re.S)
@@ -116,6 +119,31 @@ def _row(r: sqlite3.Row | None) -> dict[str, Any] | None:
 
 def _rows(rs: list[sqlite3.Row]) -> list[dict[str, Any]]:
     return [dict(r) for r in rs]
+
+
+# ---------- repair on start: the placeholder shop name ----------
+
+PLACEHOLDER_SHOP = "Parfümerie X, Düsseldorf"     # the invented shop of the demo seed (docs/seed/passports.json)
+OWN_NAME = "FlaconVault"
+
+
+def replace_placeholder_shop(conn) -> int:
+    """
+    Early runs of scripts/bind-chip.ts named the invented shop of the demo seed as the issuer of real passes. Those
+    passes get our own name instead; so do the wallets that issued them (attesters.label) and the MINT and SEAL_ATTACH
+    events of these wallets (actor_label), where they have no label or the placeholder. Any other label stays. Returns
+    the number of passes; a second run finds none and changes nothing. Never for demo data, where the shop belongs to
+    the story: the app calls this only while settings.seed_enabled is false.
+    """
+    issuers = "SELECT issuer FROM passports WHERE issuer_label=?"
+    args = (OWN_NAME, PLACEHOLDER_SHOP, PLACEHOLDER_SHOP)
+    with transaction(conn):
+        conn.execute(f"UPDATE attesters SET label=? WHERE (label IS NULL OR label=?) AND pubkey IN ({issuers})", args)
+        conn.execute(f"""UPDATE events SET actor_label=? WHERE type IN (0, 1) AND (actor_label IS NULL OR actor_label=?)
+                         AND actor_pubkey IN ({issuers})""", args)
+        # the passes last: until here they name the wallets
+        cur = conn.execute("UPDATE passports SET issuer_label=? WHERE issuer_label=?", (OWN_NAME, PLACEHOLDER_SHOP))
+        return cur.rowcount
 
 
 # ---------- passports ----------
@@ -239,7 +267,7 @@ def _reads_indicators(payload: dict) -> bool:
 
 # A visitor scan (public-record actor NONE): evidence only — it never sets the passport header or grade (D14).
 _NOT_VISITOR = "COALESCE(json_extract(payload_json, '$.actorKind'), '') != 'NONE'"
-# A public-record scan sent by the relayer (record_scan_v2): no ScanProof, settled by fv.relayer.
+# A scan without a wallet (anchor "relay"): no ScanProof; on a pass with a copy fv.relayer sends and settles it.
 _NOT_RELAY = "COALESCE(json_extract(payload_json, '$.anchor'), '') != 'relay'"
 
 
@@ -470,7 +498,8 @@ def scan_events_to_reconcile(conn, failed_since: int) -> list[dict]:
     """
     SCAN events the reconcile job checks against their ScanProof PDA: every pending one, plus failed ones newer than
     `failed_since` — a signed scan stays anchorable in the web app, so a ScanProof may still appear after the timeout.
-    Public-record (relay) scans never get a ScanProof: the relayer settles them (fv.relayer), they never time out here.
+    Public-record (relay) scans never get a ScanProof and are confirmed from the start. One that a build before December
+    2026 left pending waits for its copy, which fv.relayer settles, and never times out here.
     """
     return _rows(conn.execute(
         f"""SELECT * FROM events WHERE type=2 AND seal_uid_hash IS NOT NULL AND json_extract(payload_json, '$.counter') IS NOT NULL

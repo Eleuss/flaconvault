@@ -1,5 +1,6 @@
 """
-Reconcile job (briefing §10). One cycle:
+Reconcile job (briefing §10). Without a chain (no FV_PROGRAM_ID) a cycle is only the clean-up: step 6, and the expiry of
+step 7. With one, a cycle is:
 
   1. SCAN events — every pending one, and failed ones of the last FAILED_RECHECK_S (the web app keeps a signed scan
      anchorable, so a ScanProof may appear after the timeout) — are checked against their ScanProof PDA. A valid

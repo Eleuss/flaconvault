@@ -13,6 +13,13 @@ test("old host: pages and sticker links get a 308 to the canonical origin", () =
   assert.equal(r.headers.get("location"), "https://app.flaconvault.com/t?uid=04AA&ctr=000001&cmac=00");
 });
 
+test("old host: no path leads to a foreign address", () => {
+  for (const path of ["//example.org/x", "/\\example.org/x", "/x/..//example.org/y", "//example.org/%2e%2e", "//user@example.org/t?uid=1"]) {
+    const to = new URL(middleware(req("GET", path)).headers.get("location") ?? "");
+    assert.equal(to.origin, "https://app.flaconvault.com", path);
+  }
+});
+
 test("Blink endpoints, actions.json and every OPTIONS request are never redirected (S18)", () => {
   for (const [m, p] of [["GET", "/api/actions/verify-buy?serial=SN-1"], ["POST", "/api/actions/verify-buy?serial=SN-1"], ["OPTIONS", "/api/actions/verify-buy"], ["GET", "/actions.json"], ["OPTIONS", "/scan"]] as const) {
     assert.equal(keepsOrigin(m, new URL(`https://x${p}`).pathname), true, `${m} ${p}`);

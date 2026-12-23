@@ -80,7 +80,7 @@ async function main() {
   }
   await postEvent(a.verify, {
     serial: a.serial, type: 0, txSig: mintSig, actor: wallet.toBase58(),
-    payload: { brand: a.brand, name: a.name, batch: a.batch, asset: asset.toBase58(), issuerLabel: "Parfümerie X, Düsseldorf", siteId: 1, bindingHash: "0x" + Buffer.from(existingPassport?.bindingHash ?? bindingHash).toString("hex") },
+    payload: { brand: a.brand, name: a.name, batch: a.batch, asset: asset.toBase58(), siteId: 1, bindingHash: "0x" + Buffer.from(existingPassport?.bindingHash ?? bindingHash).toString("hex") },
   });
 
   const existingSeal: any = await acct.seal.fetchNullable(seal);

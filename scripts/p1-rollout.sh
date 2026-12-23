@@ -83,7 +83,7 @@ die() {
 usage() {
   DIED=1
   print -r -- "So starten: zsh scripts/p1-rollout.sh <schritt> [--dry-run]" >&2
-  print -r -- "Schritte, in dieser Reihenfolge: deploy, chain, relay, rotate-keys. status zeigt nur an." >&2
+  print -r -- "Für einen neuen Stand: deploy. Nur für Kopien auf Solana danach: chain, relay. rotate-keys bei Bedarf, status zeigt nur an." >&2
   exit 1
 }
 
@@ -659,8 +659,7 @@ confirm() {   # one question; anything but j/ja/y/yes stops without changes
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# step 1: deploy (docs/deploy.md, Deploying). The verifier goes first, then the web app: the new web app offers the
-# public record only while /health reports `relay`, and the relay stays off until step relay.
+# step 1: deploy (docs/deploy.md, Deploying). The verifier goes first, then the web app.
 
 clip() {   # <text> <max>: at most <max> characters, cut at a word boundary, with … when cut
   local s=$1 n=$2
@@ -684,7 +683,8 @@ step_deploy() {
     railway_facts
     case ${RV[relay]} in
       on) die "Das Relay ist auf Railway schon an (FV_RELAY_ENABLED)." \
-        "Dieser Schritt bringt einen Stand nur mit Relay AUS online. Bitte Claude Bescheid geben." ;;
+        "Es kopiert Taps auf Solana und wird für einen neuen Stand nicht gebraucht." \
+        "Ausschalten: railway variable set FV_RELAY_ENABLED=false --service verify. Danach nochmal starten." ;;
       unknown) die "FV_RELAY_ENABLED ist auf Railway versiegelt, ich sehe nicht, ob das Relay aus ist." "Bitte Claude Bescheid geben." ;;
     esac
     ok "Relay auf Railway: aus"
@@ -749,7 +749,8 @@ step_deploy() {
   else
     say "Verifier und Web-App laufen mit $(short $SHA), das Relay ist aus."
   fi
-  say "Nächster Schritt: zsh scripts/p1-rollout.sh chain"
+  say "Für einen neuen Stand war das alles. Die Schritte chain und relay braucht nur, wer Pässe auf Solana kopieren will"
+  say "(docs/deploy.md, Public record relay)."
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1026,8 +1027,8 @@ relay_report() {   # <relayer public key | sealed | invalid | ->
     say "Relayer: $1 (Guthaben gerade nicht lesbar)"
   fi
   say ""
-  say "So testest du es: mit dem iPhone ein Siegel antippen. Die Seite zeigt erst \"Saving to the public record within about 3 minutes.\""
-  say "und nach ein paar Minuten \"Saved to the public record ✓\". Dann mit der Seriennummer des Passes (z. B. SN-2026-000001):"
+  say "Kopiert wird nur, was zu einem Pass mit Kopie gehört (passports.chain_copy = 1, sonst 0). Alle anderen Taps bleiben bei uns."
+  say "So prüfst du die Kopien eines solchen Passes, mit seiner Seriennummer (z. B. SN-2026-000001):"
   say "  cd \"$ROOT\" && npm run verify-pass -- --rpc $(rpc_hint) --serial <seriennummer>"
 }
 
@@ -1143,7 +1144,7 @@ step_relay() {
     "Vielleicht dauert der Neustart noch, oder der Start wurde verweigert (railway logs --service verify). Nochmal starten oder Claude fragen."
   print -r -- "$(date -u +%FT%TZ) relay on, relay.ok" >> "$LOG"
   title "Fertig"
-  ok "Das Relay ist an: Scans ohne Wallet landen jetzt im öffentlichen Register."
+  ok "Das Relay ist an: Taps von Pässen mit Kopie werden auf Solana kopiert."
   relay_report "$pub"
   say ""
   say "Danach (empfohlen): zsh scripts/p1-rollout.sh rotate-keys"

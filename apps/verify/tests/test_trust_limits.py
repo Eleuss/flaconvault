@@ -35,6 +35,18 @@ def test_token_bucket():
     assert len(small._buckets) <= 4                                 # memory stays bounded
 
 
+def test_a_client_is_forgotten_once_nothing_is_held_back_for_it():
+    lim = RateLimiter.per_minute(3)                                 # one token back every 20 s
+    lim.hit("a", now=0.0)
+    assert [lim.hit("b", now=0.0) for _ in range(4)] == [True, True, True, False]
+    lim.forget_idle(now=19.0)
+    assert set(lim._buckets) == {"a", "b"}
+    lim.forget_idle(now=21.0)
+    assert set(lim._buckets) == {"b"} and not lim.hit("b", cost=2, now=21.0)    # what is still held back stays held back
+    lim.forget_idle(now=61.0)
+    assert lim._buckets == {} and lim.hit("b", cost=3, now=61.0)
+
+
 def _app(settings, monkeypatch, per_min="3", reports="1000"):
     from fv.main import create_app
     monkeypatch.setenv("FV_RATE_LIMIT_PER_MIN", per_min)
@@ -48,7 +60,10 @@ def test_posts_and_t_are_rate_limited_per_ip(settings, monkeypatch):
         assert [c.post("/api/session", json={}).status_code for _ in range(4)] == [200, 200, 200, 429]
         r = c.post("/api/preview", json={"cmac": "00" * 8})
         assert r.status_code == 429 and r.json()["detail"] == "rate_limited" and int(r.headers["retry-after"]) >= 1
-        assert c.get("/t?uid=04A1B2C3D4E5F6&ctr=000001&cmac=00").status_code == 429
+        r = c.get("/t?uid=04A1B2C3D4E5F6&ctr=000001&cmac=00&format=json")
+        assert r.status_code == 429 and r.json()["detail"] == "rate_limited" and int(r.headers["retry-after"]) >= 1
+        r = c.get("/t?uid=04A1B2C3D4E5F6&ctr=000001&cmac=00", follow_redirects=False)      # a phone goes back to the web app
+        assert r.status_code == 302 and r.headers["location"].startswith("http://web.test/t?error=busy&")
         for path in ("/api/verify", "/api/events", "/api/media", "/api/reconcile"):
             assert c.post(path, json={}).status_code == 429, path
         assert c.get("/api/passports").status_code == 200           # reads are not limited

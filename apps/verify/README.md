@@ -46,6 +46,7 @@ uv run uvicorn fv.main:app --port 8787 --reload
 | `FV_EXPERT_API` | as `FV_DEV_SIMULATOR` | the routes of the partner and wallet pages, marked "expert" [below](#endpoints). Off, they don't exist (404); a tap, the pass pages and `/health` need none of them. The web app's `NEXT_PUBLIC_EXPERT_PAGES=true` needs it on |
 | `FV_ALLOW_SIM_WITH_REAL_KEYS` | `false` | tests against a **local validator** only: allow the simulator together with `sdmbackend`/`diversified` keys. Refused when `FV_PROGRAM_ID` is set and `FV_SOLANA_RPC` is not localhost / a loopback address; never combine it with the production master key or seed |
 | `FV_ADMIN_TOKEN` | — | `x-admin-token` for `POST /api/reconcile`, `/api/admin/*` and `POST /api/dev/reset`; all of them answer 403 while it is unset or the header is wrong |
+| `FV_MARKET_KEYS` | — | public keys of the marketplace, `1:<64 hex>` or two of them separated by a comma: only requests signed with one of them can seal a bottle ([`docs/sealing-api.md`](../../docs/sealing-api.md)). Empty = sealing is off (503 `sealing_off`) |
 | `FV_NONCE_TTL_S` | `90` | nonce lifetime |
 | `FV_DB_PATH` | `./data/flaconvault.db` | SQLite file (relative to `apps/verify`) |
 | `FV_MEDIA_DIR` | `./data/media` | seal frames: staged uploads under `staging/<nonce>/`, kept ones as `<sha256>.bin` (+ `<sha256>.preview.<ext>`) |
@@ -95,6 +96,7 @@ Comments must be on their own lines (python-dotenv treats an inline `# …` afte
 against a local validator; simulator on against a shared cluster (`FV_PROGRAM_ID` set, `FV_SOLANA_RPC` not local) with an
 `FV_SERVER_ED25519_SEED` whose public key is a live server key of that cluster's registry (one `getAccountInfo` at
 startup, else the registry the reconcile job cached; if neither can be read the start goes on with an error in the log).
+Marketplace: a broken `FV_MARKET_KEYS` (the error never quotes the value), or a key in it that is also one of the verifier's own.
 Public record: `FV_RELAY_ENABLED=true` without `FV_RELAYER_KEY` or without `FV_PROGRAM_ID`; a malformed key in
 `FV_RELAYER_KEY`, `FV_HOLDER_KEY` or `FV_ISSUER_KEY` (the error never quotes the value); two equal public keys among the
 scan key, relayer, holder and issuer keys; `FV_CLUSTER` not `devnet`/`mainnet`/`localnet`; `localnet` with a non-local

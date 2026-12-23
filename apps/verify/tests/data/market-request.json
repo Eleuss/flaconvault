@@ -1,0 +1,13 @@
+{
+  "about": "One signed request of the marketplace (docs/sealing-api.md). The same file is in the tests of both repositories, so both sides build the same text and the same signature from it. The key is made up and used nowhere else.",
+  "seedHex": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+  "publicKeyHex": "8146640f02493af4fbc54fe33388e75dc2c937ae0b7727cc2b2afb1b75199a3e",
+  "origin": "https://verify.example",
+  "path": "/api/sealing/start",
+  "key": "1",
+  "time": "1790000000",
+  "requestId": "3f2b8c1e-5d47-4a90-8e6b-0c9d7a1f2e34",
+  "body": "{\"staff\":\"0123456789abcdef\",\"tap\":4300000001,\"k\":\"a-one-time-token\",\"sealing\":\"00112233445566778899aabbccddeeff\",\"place\":\"neck\",\"photo\":\"abababababababababababababababababababababababababababababababab\",\"serial\":null,\"bottle\":{\"brand\":\"Hermès\",\"name\":\"Terre d’Hermès\",\"concentration\":\"EDT\",\"volumeMl\":100,\"batch\":\"7A01\"}}",
+  "text": "FVREQ1\nhttps://verify.example\nPOST\n/api/sealing/start\n1\n1790000000\n3f2b8c1e-5d47-4a90-8e6b-0c9d7a1f2e34\nea34b736ac3c2eb46a2e1508d229ab10b27bbb5d94a8ad476fda83719cd40554",
+  "signature": "pC8ueeZYT_md0dzOV47dzneamPwOGRR7IJ4dW2XZ6iRRcEp_72sowwJoRzqkEu5Vtj4Qpok6xiKbM52vn047DA"
+}

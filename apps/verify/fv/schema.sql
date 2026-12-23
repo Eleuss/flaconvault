@@ -181,3 +181,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS relay_tx_live_ref ON relay_tx(kind, ref) WHERE
 CREATE INDEX IF NOT EXISTS relay_tx_seal ON relay_tx(seal_uid_hash, created_at);
 CREATE INDEX IF NOT EXISTS relay_tx_due ON relay_tx(status, due_at);
 CREATE TABLE IF NOT EXISTS relay_budget (day TEXT PRIMARY KEY, lamports INTEGER NOT NULL DEFAULT 0);  -- 'YYYY-MM-DD' UTC
+
+-- Ids of the marketplace's signed requests (fv.market): each is good once. Kept until nobody could send it again.
+CREATE TABLE IF NOT EXISTS market_requests (
+  id            TEXT PRIMARY KEY,
+  keep_until    INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS market_requests_keep ON market_requests(keep_until);

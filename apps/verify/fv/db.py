@@ -17,7 +17,7 @@ from fv.proof import passport_after_scan
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 TABLES = ("passports", "seals", "events", "attesters", "nonces", "taps", "sim_tags", "media", "escrow_orders", "chain_state",
-          "arweave_queue", "relay_tx", "relay_budget")
+          "arweave_queue", "relay_tx", "relay_budget", "market_requests")
 ORDER_RELEASED, ORDER_DISPUTE = 5, 7   # escrow ORDER_STATE_*
 ORIGIN_CHAIN, ORIGIN_OWN = "chain", "own"   # passports.origin
 
@@ -65,7 +65,7 @@ def migrate(conn: sqlite3.Connection, schema: str) -> None:
       * relay_tx.earlier_sigs (the attempts a row sent and gave up on; none for rows of an earlier P1 build),
       * passports.chain_copy (is this pass copied to Solana? 0 for every pass that was there before the column),
       * passports.origin ('chain' for every pass that was there before the column), concentration and volume_ml.
-    New tables (relay_tx, relay_budget: the public-record relay) otherwise need nothing here: schema.sql creates them
+    New tables (relay_tx, relay_budget: the public-record relay; market_requests) otherwise need nothing here: schema.sql creates them
     with CREATE TABLE IF NOT EXISTS before this runs. Idempotent; a no-op on a fresh database.
     """
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(taps)").fetchall()}
@@ -471,6 +471,14 @@ def update_sim_tag(conn, uid_hex: str, **fields: Any) -> dict | None:
         sets = ", ".join(f"{k}=?" for k in fields)
         conn.execute(f"UPDATE sim_tags SET {sets} WHERE uid_hex=?", (*[int(v) if isinstance(v, bool) else v for v in fields.values()], uid_hex.upper()))
     return get_sim_tag(conn, uid_hex)
+
+
+# ---------- signed requests of the marketplace ----------
+
+def use_market_request(conn, request_id: str, *, ts: int, keep_until: int) -> bool:
+    """True the first time a request id is seen. Drops the ids nobody could use again on the way."""
+    conn.execute("DELETE FROM market_requests WHERE keep_until<?", (ts,))
+    return conn.execute("INSERT OR IGNORE INTO market_requests(id, keep_until) VALUES(?,?)", (request_id, keep_until)).rowcount == 1
 
 
 # ---------- reconcile / registry helpers ----------

@@ -6,6 +6,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
@@ -68,6 +69,31 @@ def parse_keypair(value: str | None, env: str):
     return kp, None
 
 
+def parse_market_keys(value: str | None) -> tuple[dict[int, bytes], str | None]:
+    """
+    ({number: Ed25519 public key}, None) for FV_MARKET_KEYS, `<number>:<64 hex>` separated by commas; ({}, problem) for
+    anything else. The problem never quotes the value: somebody may have put the private key there. Random bytes are a
+    valid public key only about once in fourteen times, so that mistake is usually caught here too.
+    """
+    from nacl.bindings import crypto_core_ed25519_is_valid_point
+    keys: dict[int, bytes] = {}
+    for part in (value or "").split(","):
+        if not part.strip():
+            continue
+        m = re.fullmatch(r"([1-9][0-9]?):([0-9a-f]{64})", part.strip().lower())
+        if not m:
+            return {}, "FV_MARKET_KEYS must be <number>:<public key, 64 hex characters>, separated by a comma"
+        number, key = int(m[1]), bytes.fromhex(m[2])
+        if number in keys:
+            return {}, f"FV_MARKET_KEYS names key {number} twice"
+        if not crypto_core_ed25519_is_valid_point(key):
+            return {}, f"FV_MARKET_KEYS: key {number} is not an Ed25519 public key (is it the private one?)"
+        keys[number] = key
+    if len(keys) > 2:
+        return {}, "FV_MARKET_KEYS holds more than two keys (two are enough to change one without a gap)"
+    return keys, None
+
+
 def _resolve(p: str | Path) -> Path:
     p = Path(p)
     return p if p.is_absolute() else (APP_DIR / p).resolve()
@@ -110,6 +136,7 @@ class Settings:
     trusted_proxy_hops: int = 1                            # FV_TRUSTED_PROXY_HOPS — proxies in front of the app (X-Forwarded-For)
     max_json_body: int = 64 * 1024                         # FV_MAX_JSON_BODY — request body limit in bytes (not /api/media)
     build_sha: str = ""                                    # FV_BUILD_SHA (or RAILWAY_GIT_COMMIT_SHA) — commit shown by GET /health
+    market_keys: str = field(default="", repr=False)       # FV_MARKET_KEYS — public keys of the marketplace, "1:<hex>[,2:<hex>]" (fv.market); empty = sealing is off
     media_retention_s: int = 7 * 86400                     # FV_MEDIA_RETENTION_S — kept media no scan references is deleted after this (0 = never)
     # public record relay (docs/public-record.md §9.1)
     cluster: str = "devnet"                                # FV_CLUSTER — devnet | mainnet | localnet: cluster_tag of every FVSCAN2
@@ -126,6 +153,7 @@ class Settings:
     relayer_keypair: object = field(default=None, init=False, repr=False, compare=False)
     holder_keypair: object = field(default=None, init=False, repr=False, compare=False)
     issuer_keypair: object = field(default=None, init=False, repr=False, compare=False)
+    market_public_keys: dict = field(default_factory=dict, init=False, repr=False, compare=False)   # {number: 32 bytes}
     key_problems: list = field(default_factory=list, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -184,6 +212,9 @@ class Settings:
             setattr(self, f"{attr}_key_json", "")
             if problem:
                 self.key_problems.append(problem)
+        self.market_public_keys, problem = parse_market_keys(self.market_keys)
+        if problem:
+            self.key_problems.append(problem)
 
     @property
     def solana_rpc_public(self) -> str:
@@ -251,8 +282,10 @@ class Settings:
             if self.dev_simulator and not local:
                 problems.append("FV_RELAY_ENABLED=true with FV_DEV_SIMULATOR=true against a shared cluster — simulated taps "
                                 "would be sent to the public record")
+        from solders.pubkey import Pubkey
         pubs = [("FV_SERVER_ED25519_SEED", str(self._scan_pubkey())), ("FV_RELAYER_KEY", self.relayer_pubkey),
-                ("FV_HOLDER_KEY", self.holder_pubkey), ("FV_ISSUER_KEY", self.issuer_pubkey)]
+                ("FV_HOLDER_KEY", self.holder_pubkey), ("FV_ISSUER_KEY", self.issuer_pubkey),
+                *((f"FV_MARKET_KEYS ({n})", str(Pubkey.from_bytes(k))) for n, k in self.market_public_keys.items())]
         seen: dict[str, str] = {}
         for env, pub in pubs:
             if pub is None:
@@ -383,6 +416,7 @@ def settings_from_env() -> Settings:
         trusted_proxy_hops=int(e("FV_TRUSTED_PROXY_HOPS") or 1),
         max_json_body=int(e("FV_MAX_JSON_BODY") or 64 * 1024),
         build_sha=e("FV_BUILD_SHA") or e("RAILWAY_GIT_COMMIT_SHA") or "",
+        market_keys=e("FV_MARKET_KEYS") or "",
         media_retention_s=int(e("FV_MEDIA_RETENTION_S") or 7 * 86400),
         cluster=e("FV_CLUSTER") or "devnet",
         relay_enabled=_bool(e("FV_RELAY_ENABLED"), False),

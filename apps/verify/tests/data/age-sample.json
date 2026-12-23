@@ -1,0 +1,15 @@
+{
+  "about": "A file the marketplace encrypted for its backup (age format, two keys). The same sample is in the tests of both repositories, so each knows that it reads what the other writes. The keys are made up and used nowhere else.",
+  "keys": [
+    {
+      "secret": "AGE-SECRET-KEY-1ADSNNPRAAJUYGFQKNRPLRRCDAAD2SH8XMH9ETU85YWFZKZFMVJWSKKXPJ9",
+      "public": "age1uk6ywkggy72dkhratwk035lwz8yq773vf02yedz588k8s578rp2qe0qlr0"
+    },
+    {
+      "secret": "AGE-SECRET-KEY-1XACXKP489PW3QZ5EFT5RUU087LM26JM60HKU0QENRQW6MLP224JQD87UN5",
+      "public": "age1wmn7vf255pt9r946lyvnq44v27t0xnwshltng79r96t53pmthp4s8jn5ge"
+    }
+  ],
+  "text": "Sealed on 23 December 2026: Creed Aventus, 100 ml. Größe und Preis: egal.",
+  "file": "YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBSckpxUlZPVDl1MFl0UGVYR2psdzBzMDlNNmZzZWQzYkJNQlIzQktQUXgwCmFkeGRLSUxia0h6OVF0U3EwT21ZUEZPd2RjS3R6c1NiWGhoczJOempPNXMKLT4gWDI1NTE5IDdwbGt5enVXeFpVMFVsOHBtbUZRanFIdnpreXR6YTU1TnNVaFF0STdkUncKVC9ucndncDRDUHV1RVF3a0Yzb2dKUUpTVzEwYkZLUHYzeGRFWDNPYURxbwotLS0gT1lMZ0trenF3a24vUlZNbE1kMVVmeGhUQVVjOVA0WEtFYW9pcjJMdTMyRQpkL70NZV3xzD3ooVlGkcYPkubfaj1QhPVbt0jy6zQ5B3WH0OuGxB79jcDwhYdjJryhWhjIr6hKU38m10gsGm1oup3jKOF+ZPi2XtLBHVFLIBVcRmeeuvxPd3bCJmmZW7NB0+QxcpzIRQjBtA=="
+}

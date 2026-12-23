@@ -129,15 +129,20 @@ With the four `FV_BACKUP_…` variables set, the verifier copies its database to
 age -d -i <key file> <copy> | gunzip > flaconvault.db
 ```
 
-Not in it: the photos of condition checks (`/data/media`; with `FV_EXPERT_API=false` there are no new ones), the photos of sealings (the marketplace keeps them), and the keys. **Without its chip keys a restored database can't check a single seal**, so `FV_MASTER_KEY`, `FV_MASTER_KEYS` and `FV_SERVER_ED25519_SEED` are kept offline as well, in two places, before the first bottle is sealed.
+Not in it: the photos of condition checks (`/data/media`; with `FV_EXPERT_API=false` there are no new ones), the photos of sealings, and the keys. The marketplace sends those photos and its own list of sealings to the same storage every night, encrypted to the same two keys (`photo-….jpg.age`, `marketplace-….json.gz.age`); `python -m fv.repair decrypt <file> --key <key file> --to <new file>` opens them. **Without its chip keys a restored database can't check a single seal**, so `FV_MASTER_KEY`, `FV_MASTER_KEYS` and `FV_SERVER_ED25519_SEED` are kept offline as well, in two places, before the first bottle is sealed.
 
 A copy that fails stops nothing. `railway logs` says why, the next attempt comes a quarter of an hour later, and `GET /health` shows `"backup": {"enabled", "ok", "lastAt"}`. `ok` is `false` once the last good copy is older than 48 hours; the marketplace looks at it every day.
 
 ### Setting it up
 
-1. Two key pairs, made on a computer and not on a server: `age-keygen -o flaconvault-1.txt` and `age-keygen -o flaconvault-2.txt`. The two public keys go into `FV_BACKUP_RECIPIENTS`. Keep the two files offline in two different places and delete them from the computer. One of them is enough to open every copy.
+1. Two key pairs, made on a computer and not on a server, in `apps/verify`. Each command prints the public key; the two go into `FV_BACKUP_RECIPIENTS`. Keep the two files offline in two different places and delete them from the computer. One of them is enough to open every copy. (`age-keygen` makes another kind of key since version 1.4, `age1pq…`, which the library here doesn't know yet. `age` still opens our copies, with a warning.)
+
+   ```bash
+   uv run --frozen python -m fv.repair new-key flaconvault-1.txt
+   uv run --frozen python -m fv.repair new-key flaconvault-2.txt
+   ```
 2. A private bucket in the EU, at another company than the server's. Before the first upload: object lock on (often only possible while the bucket is being made), with a default retention of 62 days in compliance mode, so that until then nobody can delete a copy, whoever has our passwords. And a lifecycle rule that deletes the files after 70 days.
-3. A key for this one bucket that can add files and nothing else. At Backblaze B2 that is the capability `writeFiles` alone, which its command line can give.
+3. A key for this one bucket that can write and not read ("Write Only" at Backblaze B2). The lock keeps it from deleting anything.
 4. The variables. `FV_BACKUP_KEY` comes from stdin and never stands on a command line: `railway variable set FV_BACKUP_KEY --stdin --service verify`.
 5. A minute or two after the start, `GET /health` shows `"backup": {"enabled": true, "ok": true, …}`, and the first file is in the bucket. Look at its lock date there: it should be about 62 days ahead.
 6. Open this first copy with the `restore` command below, once with each key. Do that again every six months. A copy that nobody has ever opened is only a hope.

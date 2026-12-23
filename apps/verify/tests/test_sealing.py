@@ -547,7 +547,8 @@ def test_the_token_for_a_free_chip_comes_with_sealing(settings, keys, on):
     settings.market_keys = keys
     settings.__post_init__()
     with TestClient(create_app(settings)) as c:
-        assert c.get("/health").json()["sealing"] is on
+        h = c.get("/health").json()
+        assert (h["sealing"], h["marketKeys"]) == (on, [1] if on else [])
         uid = c.post("/api/dev/tag", json={}).json()["uid"]
         assert ("tapToken" in land(c, tap_params(c, uid))) is on
         to = c.get("/t", params=tap_params(c, uid), headers=PHONE, follow_redirects=False).headers["location"]

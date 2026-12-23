@@ -1,7 +1,9 @@
 """The daily copy of the database (fv.backup), and what is done with it when something was lost (fv.repair)."""
+import base64
 import json
 import re
 import shutil
+from pathlib import Path
 
 import httpx
 import pyrage
@@ -69,11 +71,16 @@ def key(tmp_path):
     return f
 
 
-def back(shop, storage, tmp_path, key, name="back.db") -> Desk:
-    """The newest copy as a database of its own, with a service in front of it (not started)."""
+def copied(storage, tmp_path) -> Path:
+    """The newest copy, as a file."""
     copy = tmp_path / "copy.age"
     copy.write_bytes(storage.files[max(storage.files)])
-    fv.repair.restore(copy, key, tmp_path / name)
+    return copy
+
+
+def back(shop, storage, tmp_path, key, name="back.db") -> Desk:
+    """The newest copy as a database of its own, with a service in front of it (not started)."""
+    fv.repair.restore(copied(storage, tmp_path), key, tmp_path / name)
     old = shop.c.app.state.settings
     return Settings(**{**{k: getattr(old, k) for k in ("server_seed_hex", "media_dir", "dev_simulator", "seed_path", "web_url", "verifier_host",
                                                       "admin_token", "reconcile_interval_s", "market_keys")}, "db_path": tmp_path / name})
@@ -217,16 +224,48 @@ def test_the_first_tap_after_a_restore_says_nothing(shop, storage, tmp_path, key
         assert land(c, tap_params(shop.c, chip))["verdict"] == "VALID"
 
 
+def test_new_keys_open_our_copies(shop, storage, tmp_path, capsys):
+    files = [tmp_path / "one.txt", tmp_path / "two.txt"]
+    keys = []
+    for f in files:
+        assert fv.repair.main(["new-key", str(f)]) == 0
+        keys.append(capsys.readouterr().out.strip())
+        assert keys[-1] in f.read_text() and f.stat().st_mode & 0o777 == 0o600
+    before = files[0].read_text()
+    with pytest.raises(SystemExit, match="is there already, so nothing was written"):
+        fv.repair.main(["new-key", str(files[0])])
+    assert files[0].read_text() == before
+    settings = shop.c.app.state.settings
+    settings.backup_recipients = ",".join(keys)
+    assert fv.backup.problem(settings) is None and shop.backup() is True
+    for f in files:
+        assert fv.repair.restore(copied(storage, tmp_path), f, tmp_path / f"{f.stem}.db")["made_at"] == NOW
+
+
+def test_a_copy_of_the_marketplace_opens_here(tmp_path):
+    """The marketplace encrypts its own list to the same keys, with code of its own."""
+    sample = json.loads((Path(__file__).parent / "data" / "age-sample.json").read_text(encoding="utf-8"))
+    copy = tmp_path / "list.age"
+    copy.write_bytes(base64.b64decode(sample["file"]))
+    for i, pair in enumerate(sample["keys"]):
+        (tmp_path / f"{i}.txt").write_text(pair["secret"])
+        command = ["decrypt", str(copy), "--key", str(tmp_path / f"{i}.txt"), "--to", str(tmp_path / f"{i}.json")]
+        assert fv.repair.main(command) == 0
+        assert (tmp_path / f"{i}.json").read_text(encoding="utf-8") == sample["text"]
+        with pytest.raises(SystemExit, match="is there already, so nothing was written"):
+            fv.repair.main(command)
+
+
 def test_restore_never_writes_over_a_file_and_needs_the_right_key(shop, storage, tmp_path, key, capsys):
     shop.backup()
-    copy, to = tmp_path / "copy.age", tmp_path / "there.db"
-    copy.write_bytes(storage.files[max(storage.files)])
+    copy, to = copied(storage, tmp_path), tmp_path / "there.db"
     to.write_text("something")
     with pytest.raises(SystemExit, match="is there already, so nothing was written"):
         fv.repair.main(["restore", str(copy), "--key", str(key), "--to", str(to)])
     assert to.read_text() == "something"
     stranger = tmp_path / "stranger.txt"
-    for text, said in ((str(pyrage.x25519.Identity.generate()), "doesn't open"), (str(HOME.to_public()), "holds no age secret key")):
+    for text, said in ((str(pyrage.x25519.Identity.generate()), "doesn't open"), ("AGE-SECRET-KEY-1TYPO", "doesn't open"),
+                       (str(HOME.to_public()), "holds no age secret key")):
         stranger.write_text(text)
         with pytest.raises(SystemExit, match=said):
             fv.repair.main(["restore", str(copy), "--key", str(stranger), "--to", str(tmp_path / "new.db")])
@@ -349,6 +388,7 @@ def test_a_wrong_chip_key_is_noticed_before_it_calls_a_seal_forged(tmp_path, clo
     def health(**settings) -> tuple:
         with TestClient(create_app(production(tmp_path, **settings))) as c:
             h = c.get("/health").json()
+            assert h["chipKey"] == 2, "a new seal needs the newest key"
             return h["ok"], h["wrongChipKeys"]
 
     with TestClient(create_app(production(tmp_path))) as c:

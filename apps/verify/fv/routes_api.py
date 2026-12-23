@@ -152,10 +152,12 @@ def health(request: Request, conn=Depends(get_conn), settings: Settings = Depend
     """Liveness and status flags (no balances, no keys). Answers while the relay is off: the web's TapGate needs it.
 
     `ok` false: this service would call our own seals forged (`wrongChipKeys`, fv.service.wrong_chip_keys). The web then sends
-    it no tap and says that the check isn't available."""
+    it no tap and says that the check isn't available. `chipKey`: the number of the key a new seal has to have.
+    `marketKeys`: the numbers of the keys the marketplace may sign with; without one, sealing is off."""
     wrong = getattr(request.app.state, "wrong_chip_keys", [])
-    return {"ok": not wrong, "wrongChipKeys": wrong, "keyId": settings.server_key_id, "pubkeyHex": proof.public_key(settings.server_seed).hex(),
-            "simulator": settings.dev_simulator, "sealing": bool(settings.market_public_keys), "backup": backup.health(conn, settings),
+    return {"ok": not wrong, "wrongChipKeys": wrong, "chipKey": max(settings.chip_keys),
+            "keyId": settings.server_key_id, "pubkeyHex": proof.public_key(settings.server_seed).hex(), "simulator": settings.dev_simulator,
+            "sealing": bool(settings.market_public_keys), "marketKeys": sorted(settings.market_public_keys), "backup": backup.health(conn, settings),
             "programId": settings.program_id or None,
             "build": getattr(settings, "build_sha", "") or None, "arweave": arweave.health(settings),
             "cluster": settings.cluster,

@@ -1,13 +1,18 @@
 """
-Repairs by hand, for the day something was lost or changed that shouldn't have been (docs/deploy.md, "Backup").
+Repairs by hand, for the day something was lost or changed that shouldn't have been (docs/deploy.md, "Backup"), and the
+keys that day needs.
 
-    uv run --frozen python -m fv.repair restore <copy> --key <age key file> --to <new database file>
+    uv run --frozen python -m fv.repair new-key <key file>
+    uv run --frozen python -m fv.repair decrypt <copy> --key <key file> --to <file>
+    uv run --frozen python -m fv.repair restore <copy> --key <key file> --to <new database file>
     uv run --frozen python -m fv.repair compare <list of the marketplace> --db <database file> [--apply]
     uv run --frozen python -m fv.repair reopen --since 2027-01-05T14:00 [--db <database file>] [--apply]
 
-`restore` opens a copy of fv.backup and makes a database of it that can go back into service. `compare` holds that database
-against the marketplace's own list of the passes it had sealed, and writes what happened after the copy was made: only that,
-and only after a yes for each pass. `reopen` takes back closings. Both only show what they would do without --apply.
+`new-key` makes a key pair for the copies and prints its public key. `decrypt` opens a file that was encrypted to it, such as
+the marketplace's own copies. `restore` opens a copy of fv.backup and makes a database of it that can go back into service.
+`compare` holds that database against the marketplace's list of the passes it had sealed, and writes what happened after the
+copy was made: only that, and only after a yes for each pass. `reopen` takes back closings. Both only show what they would do
+without --apply. No command writes over a file that is there.
 
 What is written here stands in `pass_log` without a marketplace key, so it can be told from a request.
 """
@@ -22,7 +27,7 @@ from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, BinaryIO
 
 import pyrage
 from pydantic import Field
@@ -40,20 +45,48 @@ def utc(ts: int) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
+# ---------- keys and copies ----------
+
+def _new(to: Path) -> BinaryIO:
+    """A file that wasn't there before and that nobody else on this computer can read."""
+    try:
+        return os.fdopen(os.open(to, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb")
+    except FileExistsError:
+        raise SystemExit(f"{to} is there already, so nothing was written") from None
+
+
+def new_key(to: Path) -> str:
+    """A key file as age-keygen writes it. Whoever has it can open every copy made for its public key."""
+    identity = pyrage.x25519.Identity.generate()
+    public = str(identity.to_public())
+    with _new(to) as f:
+        f.write(f"# created: {utc(now())}\n# public key: {public}\n{identity}\n".encode())
+    return public
+
+
+def decrypt(copy: Path, key_file: Path, to: Path, unpack: bool = False) -> None:
+    lines = [line.strip() for line in key_file.read_text(encoding="utf-8").splitlines()]
+    secrets = [line for line in lines if line.startswith("AGE-SECRET-KEY-1")]
+    if not secrets:
+        raise SystemExit(f"{key_file} holds no age secret key")
+    try:
+        data = pyrage.decrypt(copy.read_bytes(), [pyrage.x25519.Identity.from_str(s) for s in secrets])
+    except (pyrage.DecryptError, pyrage.IdentityError):
+        raise SystemExit(f"{key_file} doesn't open {copy}") from None
+    if unpack:
+        data = gzip.decompress(data)
+    with _new(to) as f:
+        f.write(data)
+
+
 # ---------- restore ----------
 
 def restore(copy: Path, key_file: Path, to: Path) -> dict:
     """
-    Opens the copy and writes the database, never over a file that is there. Every seal gets `recheck`: links that were
-    opened after the copy was made would otherwise count as new taps, so the first tap of each seal only sets its counter.
+    Makes a database of the copy. Every seal gets `recheck`: links that were opened after the copy was made would otherwise
+    count as new taps, so the first tap of each seal only sets its counter.
     """
-    lines = [line.strip() for line in key_file.read_text(encoding="utf-8").splitlines()]
-    keys = [pyrage.x25519.Identity.from_str(line) for line in lines if line.startswith("AGE-SECRET-KEY-1")]
-    if not keys:
-        raise SystemExit(f"{key_file} holds no age secret key")
-    data = gzip.decompress(pyrage.decrypt(copy.read_bytes(), keys))
-    with os.fdopen(os.open(to, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as f:
-        f.write(data)
+    decrypt(copy, key_file, to, unpack=True)
     backup.check(to)
     db = Database(to)
     db.init()                                                  # an older copy gets the columns of today
@@ -197,10 +230,13 @@ def _time(text: str) -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="python -m fv.repair", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="what", required=True)
-    a = sub.add_parser("restore", help="make a database of a copy")
-    a.add_argument("copy", type=Path)
-    a.add_argument("--key", type=Path, required=True, help="file with an age secret key")
-    a.add_argument("--to", type=Path, required=True, help="the new database file")
+    a = sub.add_parser("new-key", help="make a key pair for the copies")
+    a.add_argument("file", type=Path)
+    for name, text in (("decrypt", "open an encrypted file"), ("restore", "make a database of a copy")):
+        a = sub.add_parser(name, help=text)
+        a.add_argument("copy", type=Path)
+        a.add_argument("--key", type=Path, required=True, help="file with an age secret key")
+        a.add_argument("--to", type=Path, required=True, help="the new file")
     a = sub.add_parser("compare", help="hold a restored database against the marketplace's list")
     a.add_argument("list", type=Path)
     a.add_argument("--db", type=Path, required=True)
@@ -211,13 +247,14 @@ def main(argv: list[str]) -> int:
     a.add_argument("--apply", action="store_true")
     args = ap.parse_args(argv)
 
+    if args.what == "new-key":
+        print(new_key(args.file))
+        return 0
+    if args.what == "decrypt":
+        decrypt(args.copy, args.key, args.to)
+        return 0
     if args.what == "restore":
-        try:
-            r = restore(args.copy, args.key, args.to)
-        except (pyrage.DecryptError, pyrage.IdentityError):
-            raise SystemExit(f"{args.key} doesn't open {args.copy}") from None
-        except FileExistsError:
-            raise SystemExit(f"{args.to} is there already, so nothing was written") from None
+        r = restore(args.copy, args.key, args.to)
         print(f"{args.to}: the copy of {utc(r['made_at'])}, {(now() - r['made_at']) // 3600} hours old")
         print(f"{r['passports']} passes, {r['seals']} seals, {r['events']} entries, {r['taps']} taps")
         return 0

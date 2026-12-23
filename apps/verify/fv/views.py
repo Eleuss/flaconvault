@@ -56,14 +56,15 @@ def uid_tail(uid_hex: str) -> str:
     return "…" + uid_hex[-2:].upper()
 
 
-def tap_view(row: dict, seal: dict | None) -> dict:
+def tap_view(row: dict, seal: dict | None, *, raw_uid: bool = False) -> dict:
+    """A stored tap as anyone with its id may see it. `raw_uid` (FV_EXPERT_API): the raw uid of a chip that has no seal yet,
+    which the certify page offers to attach. It is never shown once the chip has a seal, not even on an older tap."""
     return {
         "tapId": row["id"],
         "ts": row["ts"],
         "verdict": row["verdict"],
         "counter": row["ctr"],
-        # the raw uid only for an unassigned chip (the web offers to attach it); never for registered seals
-        "uid": row["uid_hex"] if row["verdict"] == UNREGISTERED else None,
+        "uid": row["uid_hex"] if raw_uid and seal is None and row["verdict"] == UNREGISTERED else None,
         "serial": row["serial"],
         "serialHash": h0x(serial_hash(row["serial"]).hex()) if row["serial"] else None,
         "uidHash": _uid_hash0x(row["uid_hex"]),
@@ -199,6 +200,7 @@ def passport_view(conn, serial: str) -> dict | None:
     return {
         "serial": p["serial"], "serialHash": h0x(p["serial_hash"]),
         "brand": p["brand"], "name": p["name"], "batch": p["batch"],
+        "concentration": p["concentration"], "volumeMl": p["volume_ml"],
         "asset": p["asset"], "issuer": p["issuer"], "issuerLabel": p["issuer_label"],
         "grade": Grade.VOID if p["void"] else p["grade"], "void": bool(p["void"]), "createdAt": p["created_at"],
         "example": p["serial"] in EXAMPLE_SERIALS,

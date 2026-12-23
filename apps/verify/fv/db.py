@@ -19,6 +19,7 @@ SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 TABLES = ("passports", "seals", "events", "attesters", "nonces", "taps", "sim_tags", "media", "escrow_orders", "chain_state",
           "arweave_queue", "relay_tx", "relay_budget")
 ORDER_RELEASED, ORDER_DISPUTE = 5, 7   # escrow ORDER_STATE_*
+ORIGIN_CHAIN, ORIGIN_OWN = "chain", "own"   # passports.origin
 
 
 def now() -> int:
@@ -62,7 +63,8 @@ def migrate(conn: sqlite3.Connection, schema: str) -> None:
       * events.status CHECK constraint gains 'reported' — SQLite cannot alter a CHECK, so the table is rebuilt,
       * relay_tx.server_pubkey (the scan key that signed a row; rows of an earlier P1 build have none),
       * relay_tx.earlier_sigs (the attempts a row sent and gave up on; none for rows of an earlier P1 build),
-      * passports.chain_copy (is this pass copied to Solana? 0 for every pass that was there before the column).
+      * passports.chain_copy (is this pass copied to Solana? 0 for every pass that was there before the column),
+      * passports.origin ('chain' for every pass that was there before the column), concentration and volume_ml.
     New tables (relay_tx, relay_budget: the public-record relay) otherwise need nothing here: schema.sql creates them
     with CREATE TABLE IF NOT EXISTS before this runs. Idempotent; a no-op on a fresh database.
     """
@@ -74,8 +76,11 @@ def migrate(conn: sqlite3.Connection, schema: str) -> None:
     for col in ("server_pubkey", "earlier_sigs"):
         if col not in relay_cols:
             conn.execute(f"ALTER TABLE relay_tx ADD COLUMN {col} TEXT")
-    if "chain_copy" not in {r["name"] for r in conn.execute("PRAGMA table_info(passports)").fetchall()}:
-        conn.execute("ALTER TABLE passports ADD COLUMN chain_copy INTEGER NOT NULL DEFAULT 0")
+    pass_cols = {r["name"] for r in conn.execute("PRAGMA table_info(passports)").fetchall()}
+    for col, decl in (("chain_copy", "INTEGER NOT NULL DEFAULT 0"), ("origin", "TEXT NOT NULL DEFAULT 'chain'"),
+                      ("concentration", "TEXT"), ("volume_ml", "INTEGER")):
+        if col not in pass_cols:
+            conn.execute(f"ALTER TABLE passports ADD COLUMN {col} {decl}")
     row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='events'").fetchone()
     if row and "'reported'" not in row["sql"]:
         m = re.search(r"CREATE TABLE IF NOT EXISTS events \((.*?)\n\);", schema, re.S)
@@ -167,6 +172,19 @@ def upsert_passport(conn, *, serial: str, serial_hash: str, brand: str, name: st
              asset=COALESCE(excluded.asset, passports.asset), issuer=COALESCE(excluded.issuer, passports.issuer),
              issuer_label=COALESCE(excluded.issuer_label, passports.issuer_label)""",
         (serial, serial_hash, brand, name, batch, asset, issuer, issuer_label, grade, int(void), created_at))
+    return get_passport(conn, serial)  # type: ignore[return-value]
+
+
+def insert_own_pass(conn, *, serial: str, serial_hash: str, brand: str, name: str, concentration: str | None,
+                    volume_ml: int, batch: str | None, grade: int, created_at: int) -> dict:
+    """
+    A new pass of our own: no wallet issued it and no transaction stands behind it. A plain INSERT, never an upsert: a
+    number that is taken raises sqlite3.IntegrityError and changes nothing.
+    """
+    conn.execute(
+        """INSERT INTO passports(serial, serial_hash, brand, name, concentration, volume_ml, batch, issuer_label, grade,
+                                 created_at, origin) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        (serial, serial_hash, brand, name, concentration, volume_ml, batch, OWN_NAME, grade, created_at, ORIGIN_OWN))
     return get_passport(conn, serial)  # type: ignore[return-value]
 
 
@@ -473,12 +491,16 @@ def has_pending_events(conn, serial: str) -> bool:
     return conn.execute("SELECT 1 FROM events WHERE serial=? AND status='pending' LIMIT 1", (serial,)).fetchone() is not None
 
 
-def all_passports(conn) -> list[dict]:
-    return _rows(conn.execute("SELECT * FROM passports ORDER BY serial").fetchall())
+def chain_passports(conn) -> list[dict]:
+    """The passes the reconcile job compares with Solana: those that came from there. A pass of our own is never looked up
+    on a network, so an account somebody creates under its number changes nothing."""
+    return _rows(conn.execute("SELECT * FROM passports WHERE origin=? ORDER BY serial", (ORIGIN_CHAIN,)).fetchall())
 
 
-def all_seals(conn) -> list[dict]:
-    return _rows(conn.execute("SELECT * FROM seals ORDER BY attached_at").fetchall())
+def chain_seals(conn) -> list[dict]:
+    """The seals of those passes."""
+    return _rows(conn.execute("""SELECT s.* FROM seals s JOIN passports p ON p.serial=s.serial WHERE p.origin=?
+                                 ORDER BY s.attached_at""", (ORIGIN_CHAIN,)).fetchall())
 
 
 def find_event(conn, serial: str, type: int, seal_uid_hash: str | None = None) -> dict | None:

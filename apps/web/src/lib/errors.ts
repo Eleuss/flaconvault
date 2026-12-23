@@ -73,6 +73,8 @@ export const CODES: Record<string, string> = {
   busy: "The verification server is busy checking other transactions. Wait a few seconds, then try again.",
   nonce_invalid: "The scan session has expired or was already used. Start a new session.",
   not_issuer: "Only the wallet that issued this passport can do this.",
+  // sealed by FlaconVault itself: the pass stands in its database alone, no transaction can change it
+  pass_not_on_chain: "This pass isn't on Solana, so a transaction can't change it.",
   event_confirmed: "This entry is already confirmed with another transaction.",
   chain_not_configured: "The verification server has no chain connection configured, so it cannot confirm transactions right now.",
   rpc_unavailable: "The verification server cannot reach the Solana network right now. Try again later.",

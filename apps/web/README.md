@@ -23,9 +23,10 @@ speak like the marketplace and load no wallet code (`src/app/expert-switch.test.
 in one place: `/privacy` says that the copies from the test phase can't be deleted (`src/lib/wording.test.ts`).
 
 **For partners and people with their own wallet:** everything under `src/app/(expert)` and the Solana Action endpoints.
-They answer "not found" unless `NEXT_PUBLIC_EXPERT_PAGES=true`, and no public page links to them otherwise. These pages
-use Solana: `NEXT_PUBLIC_SOLANA_RPC`, `NEXT_PUBLIC_PROGRAM_ID`, `NEXT_PUBLIC_ESCROW_PROGRAM_ID` and
-`NEXT_PUBLIC_SOLANA_CLUSTER` (`devnet`, `mainnet` or `localnet`; default `devnet`; explorer links follow it).
+They answer "not found" unless `NEXT_PUBLIC_EXPERT_PAGES=true`, and no public page links to them otherwise; the verifier
+needs `FV_EXPERT_API=true` for them. These pages use Solana: `NEXT_PUBLIC_SOLANA_RPC`, `NEXT_PUBLIC_PROGRAM_ID`,
+`NEXT_PUBLIC_ESCROW_PROGRAM_ID` and `NEXT_PUBLIC_SOLANA_CLUSTER` (`devnet`, `mainnet` or `localnet`; default `devnet`;
+explorer links follow it).
 
 ## After a tap
 

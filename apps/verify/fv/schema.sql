@@ -13,7 +13,10 @@ CREATE TABLE IF NOT EXISTS passports (
   grade         INTEGER NOT NULL DEFAULT 0,
   void          INTEGER NOT NULL DEFAULT 0,
   created_at    INTEGER NOT NULL,
-  chain_copy    INTEGER NOT NULL DEFAULT 0   -- 1: scans of this pass are also copied to Solana (fv.relayer), 0: they are not
+  chain_copy    INTEGER NOT NULL DEFAULT 0,  -- 1: scans of this pass are also copied to Solana (fv.relayer), 0: they are not
+  origin        TEXT NOT NULL DEFAULT 'chain',  -- 'chain': came with a mint transaction (or the demo seed); 'own': sealed by us, nothing on a network changes it
+  concentration TEXT,                 -- what the bottle says (EDP, EDT, Parfum …) or NULL
+  volume_ml     INTEGER               -- size of the bottle, or NULL
 );
 
 CREATE TABLE IF NOT EXISTS seals (

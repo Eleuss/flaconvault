@@ -24,7 +24,7 @@ CLUSTERS = ("mainnet", "devnet", "localnet")             # FV_CLUSTER; upper-cas
 load_dotenv(APP_DIR / ".env", override=False)
 
 
-def _bool(v: str | None, default: bool) -> bool:
+def _bool(v: str | None, default: bool | None) -> bool | None:
     if v is None or v.strip() == "":
         return default
     return v.strip().lower() in ("1", "true", "yes", "on")
@@ -82,6 +82,7 @@ class Settings:
     server_key_id: int = 1
     dev_simulator: bool = False                            # FV_DEV_SIMULATOR — /api/dev/* (off unless explicitly enabled)
     seed_demo: bool = False                                # FV_SEED_DEMO — load docs/seed into an empty DB even with the simulator off
+    expert_api: bool | None = None                         # FV_EXPERT_API — the routes of the partner and wallet pages (fv.main); None = as the simulator
     allow_sim_with_real_keys: bool = False                 # FV_ALLOW_SIM_WITH_REAL_KEYS — local validator only (see check_startup)
     admin_token: str = ""                                  # FV_ADMIN_TOKEN — x-admin-token for POST /api/reconcile and /api/dev/reset
     nonce_ttl_s: int = 90
@@ -128,6 +129,8 @@ class Settings:
     key_problems: list = field(default_factory=list, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        if self.expert_api is None:
+            self.expert_api = self.dev_simulator
         self.key_mode = self.key_mode.strip().lower()
         if self.key_mode not in ("factory", "diversified", "sdmbackend"):
             raise ValueError(f"FV_KEY_MODE must be factory|diversified|sdmbackend, got {self.key_mode!r}")
@@ -352,6 +355,7 @@ def settings_from_env() -> Settings:
         server_key_id=int(e("FV_SERVER_KEY_ID") or 1),
         dev_simulator=_bool(e("FV_DEV_SIMULATOR"), False),
         seed_demo=_bool(e("FV_SEED_DEMO"), False),
+        expert_api=_bool(e("FV_EXPERT_API"), None),
         allow_sim_with_real_keys=_bool(e("FV_ALLOW_SIM_WITH_REAL_KEYS"), False),
         admin_token=e("FV_ADMIN_TOKEN") or "",
         nonce_ttl_s=int(e("FV_NONCE_TTL_S") or 90),

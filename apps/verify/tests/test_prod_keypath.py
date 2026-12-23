@@ -36,8 +36,8 @@ def encrypted_sun(master_hex: str, uid_hex: str, ctr: int, *, mac_key: bytes | N
 @pytest.fixture()
 def prod(tmp_path):
     s = Settings(server_seed_hex=TEST_SEED_HEX, key_mode="sdmbackend", sdm_derive="legacy", master_key_hex=MASTER,
-                 dev_simulator=False, program_id=PROGRAM_ID, db_path=tmp_path / "prod.db", media_dir=tmp_path / "media",
-                 web_url="http://web.test", admin_token=ADMIN_TOKEN, reconcile_interval_s=0)
+                 dev_simulator=False, expert_api=True, program_id=PROGRAM_ID, db_path=tmp_path / "prod.db",
+                 media_dir=tmp_path / "media", web_url="http://web.test", admin_token=ADMIN_TOKEN, reconcile_interval_s=0)
     s.check_startup()                                   # a valid production configuration
     app = create_app(s)
     app.state.rpc = FakeRpc()

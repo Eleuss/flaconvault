@@ -21,7 +21,7 @@ UID = "04AABBCCDDEE11"
 
 def prod_settings(tmp_path, derive="legacy", **over) -> Settings:
     kw = dict(server_seed_hex=TEST_SEED_HEX, db_path=tmp_path / "prod.db", media_dir=tmp_path / "media",
-              dev_simulator=False, key_mode="sdmbackend", sdm_derive=derive, master_key_hex=MASTER,
+              dev_simulator=False, expert_api=True, key_mode="sdmbackend", sdm_derive=derive, master_key_hex=MASTER,
               seed_path=tmp_path / "no-seed.json", web_url="http://web.test", verifier_host="http://verify.test",
               reconcile_interval_s=0)
     kw.update(over)

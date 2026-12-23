@@ -153,7 +153,7 @@ def _land_tap(request: Request, conn, settings: Settings, *, uid: str | None, ct
             return JSONResponse({"tapId": None, "ts": ts, "verdict": INVALID, "counter": None, "uid": None, "serial": None,
                                  "serialHash": None, "uidHash": None, "sealKind": None, "sealDead": None, "message": message,
                                  **saved})
-        out = {**tap_view(tap, chk.seal), **saved}
+        out = {**tap_view(tap, chk.seal, raw_uid=settings.expert_api), **saved}
         if token:
             out["tapToken"] = token
         return JSONResponse(out)
@@ -168,4 +168,4 @@ def get_tap_row(tap_id: int = Path(ge=1, le=MAX_ID), conn=Depends(get_conn), set
     if not tap:
         raise HTTPException(404, "tap not found")
     seal = get_seal_by_uid(conn, tap["uid_hex"]) if tap["uid_hex"] else None
-    return {**tap_view(tap, seal), **record_and_copy(conn, settings, tap)}
+    return {**tap_view(tap, seal, raw_uid=settings.expert_api), **record_and_copy(conn, settings, tap)}

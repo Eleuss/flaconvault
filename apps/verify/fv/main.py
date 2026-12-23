@@ -177,6 +177,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_api.router)
     app.include_router(routes_tag.router)
     app.include_router(routes_chain.router)
+    if settings.expert_api:
+        app.include_router(routes_api.expert)
     app.include_router(routes_dev.router)
     app.include_router(routes_admin.router)
     return app

@@ -54,6 +54,7 @@ Read these before setting any variable.
 | `FV_ESCROW_PROGRAM_ID` | `9vabByStbAqKH6sM6fuf8HhfGZbV3993Ncp3uZScexKL` | escrow program (this is also the default) |
 | `FV_SEED_DEMO` | `false` | default `false` (rule 5) |
 | `FV_SEED_PATH` | default | keep the default (rule 5) |
+| `FV_EXPERT_API` | `false` | default `false` without the simulator. `true` adds the routes of the partner and wallet pages (condition check, certify console, wallet market); needed only together with `NEXT_PUBLIC_EXPERT_PAGES=true` |
 | `FV_ALLOW_SIM_WITH_REAL_KEYS` | `false` | default `false`; only for tests against a local validator (the startup check refuses it with a program id on a shared cluster) |
 | `FV_SDM_LRP` | `false` | default `false`; the stickers are AES, 24-byte (LRP) input is refused |
 | `FV_WEB_URL` | `https://app.flaconvault.com` | redirect target of `/t` |
@@ -95,7 +96,7 @@ Read these before setting any variable.
 | `NEXT_PUBLIC_PROGRAM_ID` | `7dCr825ibTyE6Y5oPHP2RCmUi5qFPCaKdZmE9TYeAcWL` | |
 | `NEXT_PUBLIC_ESCROW_PROGRAM_ID` | `9vabByStbAqKH6sM6fuf8HhfGZbV3993Ncp3uZScexKL` | |
 | `NEXT_PUBLIC_SOLANA_CLUSTER` | `devnet` | `devnet`, `mainnet` or `localnet`; explorer links follow it, and a pass with a copy on Solana says whether that is the test network |
-| `NEXT_PUBLIC_EXPERT_PAGES` | `false` | `true` shows the pages for partners and people with their own wallet: condition check (`/scan`), certify console (`/certify`), wallet market (`/market`), wallet pages (`/wallet`) and the Solana Action endpoints. Without it they answer "not found"; the seal check (`/t`) and the pass pages (`/p`) need none of them |
+| `NEXT_PUBLIC_EXPERT_PAGES` | `false` | `true` shows the pages for partners and people with their own wallet: condition check (`/scan`), certify console (`/certify`), wallet market (`/market`), wallet pages (`/wallet`) and the Solana Action endpoints. Without it they answer "not found"; the seal check (`/t`) and the pass pages (`/p`) need none of them. With it, the verifier needs `FV_EXPERT_API=true` |
 | `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` | Reown Cloud project id | required for certified (tier 3/4) and vault/partner scans from iPhone Safari: Safari has no wallet extension, so without it iPhone partners cannot certify (the scan page says "This browser cannot sign a certified scan"). Other flows work without it (on iPhone, owner scans then sign through the Phantom/Solflare resume links) |
 | `NEXT_PUBLIC_ESCROW_ADMIN_CONTACT` | a `mailto:` address or an `https://` link of the escrow admin | set it in production. The order page shows it as "Contact the escrow admin" when a buyer needs the admin (non-delivery, a dead seal after shipping, disagreeing scans; see `programs/README.md`, escrow admin duties); a `mailto:` gets the order as subject. Any other value is ignored, and without it the page shows the admin wallet only |
 | `NEXT_PUBLIC_DEV_SIMULATOR` | `false` | `true` only for a demo deployment: it enables the demo tools (dev wallets, burner, airdrop, test images, simulator UI), which then still need demo mode in the browser (`apps/web/src/lib/demo.ts`; any visitor can switch it on for their own browser with `/dev?demo=1`, so only `false` removes them). The dev wallets keep their secret keys in the browser's `localStorage`: never register them as partners or fund them with anything of value. |
@@ -108,7 +109,7 @@ Read these before setting any variable.
 4. Tap a real sticker (iPhone: background NFC opens Safari): `/t` shows "Seal genuine" with the bottle's name, and "Anyone can see in this bottle's history that its seal was checked today." For the replay check, read the sticker with an NFC reader app (NFC Tools, TagInfo), copy its tap URL (`…/t?picc_data=…&cmac=…`) and open it twice: the second time shows "This is not a new tap". Three minutes after the tap, the result page (`/t?tap=…`) shows "Result from …" instead of "Seal genuine".
 5. The tap is saved without a network: `curl -s https://verify.flaconvault.com/api/tap/<tap id>` shows `"record": {"state": "saved", …}` and `"copy": null`, and the sticker's pass page shows today as "Seal last checked".
 6. `curl -s https://verify.flaconvault.com/health` shows `"relay": {"enabled": false, "ok": false}`: nothing is copied to Solana.
-7. The pages for partners are off: `curl -s -o /dev/null -w '%{http_code}\n' https://app.flaconvault.com/market` prints `404`.
+7. The pages for partners are off: `curl -s -o /dev/null -w '%{http_code}\n' https://app.flaconvault.com/market` prints `404`, and so do their routes: `curl -s -o /dev/null -w '%{http_code}\n' https://verify.flaconvault.com/api/passports`.
 8. A forged seal gets a warning: `curl -s -o /dev/null -w '%{redirect_url}\n' 'https://verify.flaconvault.com/t?picc_data=00&cmac=00'` prints `https://app.flaconvault.com/t?error=not_recognised`, and that page says "Seal not recognised".
 
 ## Public record relay (devnet rollout)

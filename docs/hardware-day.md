@@ -2,7 +2,7 @@
 
 How to program an NTAG 424 DNA sticker, bind it to a passport, read the indicator card and run the flows on real phones. The procedure that works comes first; what did not work is at the end.
 
-`/certify`, `/scan` and `/market` answer only on a web app with `NEXT_PUBLIC_EXPERT_PAGES=true` (`apps/web/.env.example` has it on for local work, production has it off). A tap (`/t`) and the passes (`/p`) work everywhere.
+`/certify`, `/scan` and `/market` answer only on a web app with `NEXT_PUBLIC_EXPERT_PAGES=true` and a verifier with `FV_EXPERT_API=true` (local work has both on, production has both off). `scripts/bind-chip.ts` and `scripts/seed-passports.ts` need that verifier too. A tap (`/t`) and the passes (`/p`) work everywhere.
 
 ## 0. HTTPS for the phone
 

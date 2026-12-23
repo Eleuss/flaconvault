@@ -73,8 +73,8 @@ export default function PrivacyPage() {
             A seal check has nothing in it that names you, so tell us the pass number and the time if you mean a particular one.
           </p>
           <p>
-            <a href={`${HOME_URL}/privacy`} className="link">Our main privacy page</a> explains your right to complain to a data protection
-            authority. Before the store opens, it will also name the company that is responsible for your data.
+            FlaconVault is responsible for your data. <a href={`${HOME_URL}/privacy`} className="link">Our main privacy page</a> explains
+            your right to complain to a data protection authority. Before the store opens, it will also have our address.
           </p>
         </PrivacySection>
 

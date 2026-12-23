@@ -257,7 +257,7 @@ test("privacy: what a tap stores, and that the copies from the test phase can't 
   assert.match(text, /The country can be worked out from the copy\./);
   assert.match(text, /In your browser we store nothing\./);
   assert.equal(links["Our main privacy page"], "https://flaconvault.com/privacy");
-  assert.match(text, /Before the store opens, it will also name the company that is responsible for your data\./);
+  assert.match(text, /FlaconVault is responsible for your data\. .* Before the store opens, it will also have our address\./);
   assert.equal(links["contact FlaconVault"], CONTACT_URL);
   // the expert part is about pages that are switched off here
   assert.doesNotMatch(text, /Arweave through the Irys network|WalletConnect|fv\./);

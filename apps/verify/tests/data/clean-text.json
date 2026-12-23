@@ -1,0 +1,121 @@
+{
+  "about": "What a typed text becomes before it goes on a pass. The marketplace cleans it (typed -> clean); the seal service accepts the clean text and refuses every other one. The same file is in the tests of both repositories.",
+  "examples": [
+    {
+      "typed": "Aventus",
+      "clean": "Aventus"
+    },
+    {
+      "typed": "  Aventus  ",
+      "clean": "Aventus"
+    },
+    {
+      "typed": "Terre\u00a0d\u2019Herm\u00e8s",
+      "clean": "Terre d\u2019Herm\u00e8s"
+    },
+    {
+      "typed": "Terre  d'Herm\u00e8s\t100",
+      "clean": "Terre d'Herm\u00e8s 100"
+    },
+    {
+      "typed": "two\nlines",
+      "clean": "two lines"
+    },
+    {
+      "typed": "two\r\nlines",
+      "clean": "two lines"
+    },
+    {
+      "typed": "line\u2028separator",
+      "clean": "line separator"
+    },
+    {
+      "typed": "next\u0085line",
+      "clean": "next line"
+    },
+    {
+      "typed": "unit\u001fseparator",
+      "clean": "unit separator"
+    },
+    {
+      "typed": "ideographic\u3000space",
+      "clean": "ideographic space"
+    },
+    {
+      "typed": "thin\u2009and\u202fnarrow",
+      "clean": "thin and narrow"
+    },
+    {
+      "typed": "Herme\u0300s",
+      "clean": "Herm\u00e8s"
+    },
+    {
+      "typed": "\u00c5ngstr\u00f6m \u212b",
+      "clean": "\u00c5ngstr\u00f6m \u00c5"
+    },
+    {
+      "typed": "Aven\u200btus",
+      "clean": "Aventus"
+    },
+    {
+      "typed": "Aven\ufefftus",
+      "clean": "Aventus"
+    },
+    {
+      "typed": "Aven\u00adtus",
+      "clean": "Aventus"
+    },
+    {
+      "typed": "\u202eAventus",
+      "clean": "Aventus"
+    },
+    {
+      "typed": "Aventus\u0000",
+      "clean": "Aventus"
+    },
+    {
+      "typed": "Aventus\u001b[31m",
+      "clean": "Aventus[31m"
+    },
+    {
+      "typed": "e\u200b\u0301",
+      "clean": "\u00e9"
+    },
+    {
+      "typed": "a \u200b b",
+      "clean": "a b"
+    },
+    {
+      "typed": "private\ue000use",
+      "clean": "privateuse"
+    },
+    {
+      "typed": "\u5b8b\u671d",
+      "clean": "\u5b8b\u671d"
+    },
+    {
+      "typed": "N\u00b0 5 & \u201cL\u2019Eau\u201d",
+      "clean": "N\u00b0 5 & \u201cL\u2019Eau\u201d"
+    },
+    {
+      "typed": "Love \u2764\ufe0f",
+      "clean": "Love \u2764\ufe0f"
+    },
+    {
+      "typed": "\ud83c\udf39 Rose",
+      "clean": "\ud83c\udf39 Rose"
+    },
+    {
+      "typed": "   ",
+      "clean": ""
+    },
+    {
+      "typed": "\u200b",
+      "clean": ""
+    },
+    {
+      "typed": "",
+      "clean": ""
+    }
+  ]
+}

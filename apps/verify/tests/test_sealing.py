@@ -2,9 +2,11 @@
 import json
 import re
 import sqlite3
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 import fv.market
 import fv.routes_sealing
@@ -474,6 +476,20 @@ def test_a_text_that_is_not_clean_is_refused_not_changed(desk, change):
     before = desk.everything()
     assert desk.finish({"tap": 1, "k": "x"}, bottle={**BOTTLE, **change}) == (422, "content_invalid")
     assert desk.everything() == before
+
+
+def test_clean_texts_are_the_same_here_and_at_the_marketplace():
+    """The marketplace cleans what was typed, with the same examples in its tests: a clean text is taken, any other isn't."""
+    examples = json.loads((Path(__file__).parent / "data" / "clean-text.json").read_text(encoding="utf-8"))["examples"]
+    assert len(examples) > 20
+    for e in examples:
+        for text in (e["typed"], e["clean"]):
+            taken = True
+            try:
+                fv.sealing.Bottle.model_validate({**BOTTLE, "name": text})
+            except ValidationError:
+                taken = False
+            assert taken is (text == e["clean"] and text != ""), text
 
 
 def test_the_longest_texts_fit(desk):

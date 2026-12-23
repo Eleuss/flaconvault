@@ -172,7 +172,7 @@ export function CertifyConsole() {
         sig = await sendViaWallet(tx);
       }
       setTxs((t) => ({ ...t, mint: sig }));
-      await api.events({ serial, type: 0, txSig: sig, actor: wallet.publicKey.toBase58(), payload: { brand: form.brand, name: form.name, batch: form.batch, asset: usedAsset, issuerLabel: site?.label ?? null, siteId: form.siteId, bindingHash: bytesToHex(bh, true) } });
+      await api.events({ serial, type: 0, txSig: sig, actor: wallet.publicKey.toBase58(), payload: { brand: form.brand, name: form.name, batch: form.batch, asset: usedAsset, siteId: form.siteId, bindingHash: bytesToHex(bh, true) } });
       note(recovered ? `Passport ${serial} was already on chain · log backfilled (${sig.slice(0, 12)}…)` : `mint_passport${publicRecord ? " + init_holding_v1" : ""} ${serial} · ${sig.slice(0, 12)}…`);
     } catch (e) { setError(friendly(e), "mint"); }
     finally { setBusy(null); }
@@ -286,7 +286,7 @@ export function CertifyConsole() {
             </div>
             <label className="block text-sm"><span className="text-muted">Site (site_id)</span>
               <select value={form.siteId} onChange={(e) => setForm({ ...form, siteId: +e.target.value })} className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm">
-                {(registry?.sites ?? [{ siteId: 1, label: "Parfümerie X, Düsseldorf" }, { siteId: 2, label: "FlaconVault Vault, Wickede" }]).map((s) => <option key={s.siteId} value={s.siteId}>{s.siteId} · {s.label}</option>)}
+                {(registry?.sites ?? [{ siteId: 1, label: "FlaconVault" }, { siteId: 2, label: "FlaconVault Vault, Wickede" }]).map((s) => <option key={s.siteId} value={s.siteId}>{s.siteId} · {s.label}</option>)}
               </select>
             </label>
             {field("brand", "Brand", { placeholder: "Roja Parfums" })}

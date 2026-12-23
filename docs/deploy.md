@@ -10,7 +10,7 @@ Stickers point at the web domain's `/t`; the web app forwards each tap once to t
 Neither service is connected to GitHub: pushing to `main` runs CI and deploys nothing. Both are deployed by hand from a
 commit that passed CI (see [Deploying](#deploying)).
 
-The hackathon deployment runs at https://app.flaconvault.com (web) and https://verify.flaconvault.com (verifier), against Solana devnet. Stickers written earlier with `https://flaconvault.vercel.app/t` keep working: that host redirects permanently to `NEXT_PUBLIC_CANONICAL_ORIGIN` (`apps/web/src/middleware.ts`).
+The deployment runs at https://app.flaconvault.com (web) and https://verify.flaconvault.com (verifier). Stickers written earlier with `https://flaconvault.vercel.app/t` keep working: that host redirects permanently to `NEXT_PUBLIC_CANONICAL_ORIGIN` (`apps/web/src/middleware.ts`).
 
 ## Production rules
 
@@ -67,7 +67,7 @@ Read these before setting any variable.
 | `FV_IRYS_NETWORK` | `devnet` | Irys devnet uploads are pruned after about 60 days |
 | `FV_ARWEAVE_TIMEOUT_S` | `60` (default) | Irys sidecar timeout per upload |
 | `FV_CLUSTER` | `devnet` | `devnet`, `mainnet` or `localnet`: the cluster tag of every public-record scan (FVSCAN2) the verifier signs. It must equal the on-chain `HolderConfig.cluster_tag`; otherwise the relay sends nothing (`cluster_mismatch`) |
-| `FV_RELAY_ENABLED` | `false` until the devnet rollout below, then `true` | kill switch of the public-record relay (unset or empty = `false`: nothing is sent, relay scans stay off chain). `true` needs `FV_RELAYER_KEY` and `FV_PROGRAM_ID` |
+| `FV_RELAY_ENABLED` | `false` | kill switch of the copies on Solana (unset or empty = `false`: nothing is sent). Scans are saved in our own database either way, and only those of a pass with a copy (`passports.chain_copy`, 0 for every pass) are ever sent. `true` needs `FV_RELAYER_KEY` and `FV_PROGRAM_ID` |
 | `FV_RELAYER_KEY` | **secret**, a Solana keypair JSON (64 numbers) used for nothing else | fee payer of relay transactions only, no program authority; fund it with at most 0.5 SOL on devnet. `zsh scripts/p1-rollout.sh relay` generates one in a private temp dir, stores the file's content with `railway variable set FV_RELAYER_KEY --stdin` (never shown, never on a command line) and keeps an existing one. By hand: `solana-keygen new --no-bip39-passphrase -o <file>` outside the repo, paste the file's content into the variable, then delete the file. `GET /api/admin/status` shows its public key |
 | `FV_HOLDER_KEY` | **secret**, unset in P1 | holder-move key for P2; only parsed and validated now (its public key appears in `GET /api/admin/status`) |
 | `FV_ISSUER_KEY` | **secret**, unset in P1 | registry partner key for sealing at the counter (P2); only parsed and validated now |
@@ -105,13 +105,16 @@ Read these before setting any variable.
 1. `curl -s https://verify.flaconvault.com/health` shows `"ok": true`, `"simulator": false`, the program id, the deployed commit (`build`; `null` after a `railway up` without `FV_BUILD_SHA`, and the previous commit if it was not updated before the upload, so compare it with the commit you deployed), the Arweave status, and a `pubkeyHex` equal to the on-chain server key with the same `keyId` (`curl -s https://verify.flaconvault.com/api/registry`).
 2. `curl -s -o /dev/null -w '%{http_code}\n' https://verify.flaconvault.com/api/dev/tags` prints `404` (simulator off).
 3. `curl -s -D - -o /dev/null -H 'Origin: http://localhost:3000' https://verify.flaconvault.com/health | grep -i access-control-allow-origin` prints nothing (localhost is not an allowed origin).
-4. Tap a real sticker (iPhone: background NFC opens Safari): `/t` shows "Seal genuine · Tap N". For the replay check, read the sticker with an NFC reader app (NFC Tools, TagInfo), copy its tap URL (`…/t?picc_data=…&cmac=…`) and open it twice: the second time shows "Repeated tap". Reopening the result page (`/t?tap=…`) only shows the stored result again.
-5. On that sticker's passport page, "Check live on-chain" reads the Passport account from devnet.
-6. With the public record on: `curl -s https://verify.flaconvault.com/health` shows `"cluster": "devnet"` and `"relay": {"enabled": true, "ok": true}`; a sticker tap shows "Saving to the public record within about 3 minutes." and, a few minutes later, "Saved to the public record ✓". On `/scan`, "Save to the public record" appears only while `/health` reports `relay` (the page asks once per load); against a verifier without it the page shows the wallet flow.
+4. Tap a real sticker (iPhone: background NFC opens Safari): `/t` shows "Seal genuine" with the bottle's name, and "Anyone can see in this bottle's history that its seal was checked today." For the replay check, read the sticker with an NFC reader app (NFC Tools, TagInfo), copy its tap URL (`…/t?picc_data=…&cmac=…`) and open it twice: the second time shows "This is not a new tap". Three minutes after the tap, the result page (`/t?tap=…`) shows "Result from …" instead of "Seal genuine".
+5. The tap is saved without a network: `curl -s https://verify.flaconvault.com/api/tap/<tap id>` shows `"record": {"state": "saved", …}` and `"copy": null`, and the sticker's pass page shows today as "Seal last checked".
+6. `curl -s https://verify.flaconvault.com/health` shows `"relay": {"enabled": false, "ok": false}`: nothing is copied to Solana.
+7. The pages for partners are off: `curl -s -o /dev/null -w '%{http_code}\n' https://app.flaconvault.com/market` prints `404`.
 
 ## Public record relay (devnet rollout)
 
-The public record (`docs/public-record.md`) lets every genuine tap land on chain without a wallet: the verifier signs the scan (FVSCAN2) and its relayer key pays the fee of `record_scan_v2`. The owner rolls it out; nothing here runs from CI or a builder. Owner path: `zsh scripts/p1-rollout.sh deploy`, then `chain` (steps 1 to 3 below), then `relay` (steps 4 and 5), each first with `--dry-run` if wanted; `zsh scripts/p1-rollout.sh status` shows where things stand ([`devnet.md`](devnet.md#public-record-p1-rollout) describes every check). Order:
+**Not part of a normal release.** Every genuine tap and every check is saved in the verifier's own database at once. Since December 2026 a scan is copied to Solana only when its pass has a copy (`passports.chain_copy`, 0 for every pass), and nothing sets that yet. Keep `FV_RELAY_ENABLED=false`. The steps below were done on devnet in November 2026; they matter again only if passes get copies.
+
+The public record (`docs/public-record.md`) lets a genuine tap land on chain without a wallet: the verifier signs the scan (FVSCAN2) and its relayer key pays the fee of `record_scan_v2`. The owner rolls it out; nothing here runs from CI or a builder. Owner path: `zsh scripts/p1-rollout.sh deploy`, then `chain` (steps 1 to 3 below), then `relay` (steps 4 and 5), each first with `--dry-run` if wanted; `zsh scripts/p1-rollout.sh status` shows where things stand ([`devnet.md`](devnet.md#public-record-p1-rollout) describes every check). Order:
 
 1. Upgrade `flacon` and `escrow` on devnet, escrow first (the escrow refuses passes held in an account, and that guard must be live before flacon can run `mint_passport_v2`; `docs/devnet.md`).
 2. `init_holder_config` with cluster tag DEVNET (2), signed by the registry authority (`docs/devnet.md`).
@@ -119,9 +122,11 @@ The public record (`docs/public-record.md`) lets every genuine tap land on chain
 4. Set the verifier variables: `FV_CLUSTER=devnet`, `FV_PROGRAM_ID`, a fresh `FV_RELAYER_KEY` (and optionally `FV_SOLANA_RPC_FALLBACK`); fund the relayer with at most 0.5 SOL; then `FV_RELAY_ENABLED=true` and redeploy. Startup refuses an incomplete relay configuration (no relayer key or program id, a malformed key, two roles sharing one key, a cluster that does not match the RPC) with one clear error in `railway logs`.
 5. `curl -s https://verify.flaconvault.com/health` → `"relay": {"enabled": true, "ok": true}`. `ok` turns true once the verifier has read HolderConfig with the matching cluster tag, the relayer balance is above `FV_RELAY_LOW_BALANCE_LAMPORTS` and the daily budget is not used up. `GET /api/admin/status` (admin token) shows the relayer's public key, balance, today's spend and the row counts.
 
-To stop sending at once, set `FV_RELAY_ENABLED=false` and redeploy: relay scans are then kept off chain, and the web shows "Not saved to the public record this time. FlaconVault keeps the check."
+To stop sending at once, set `FV_RELAY_ENABLED=false` and redeploy. Nothing changes for visitors: every scan stays saved in our own database, and the web shows the same pages.
 
 ### Rolling back
+
+To the build before the own record (`1338da6`): set `FV_RELAY_ENABLED=false` first and leave it off, because that build copies the taps of every pass while the relay is on. The new column `passports.chain_copy` doesn't disturb it. That build's web still names Solana and says "Not saved to the public record this time" while the relay is off, so put web and verifier back together.
 
 The rollback for the public record is `FV_RELAY_ENABLED=false` on this build (above), never an older verifier build on the same volume. A verifier from before the public record (main `8fc705b` or older) does not know visitor scans: it shows their city, note and device on the passport page, takes a visitor's off-chain reading as the passport header, and with `FV_ARWEAVE=true` uploads those scans to Arweave for good, and a visitor's card photos as soon as any wallet scan names their hash. This build's web offers "Save to the public record" only while `/health` reports `relay`, so against an older verifier it shows the wallet flow; but a scan page opened before the switch still offers the button, and the older verifier signs that visitor's scan as an ordinary scan and shows the city typed with it.
 
@@ -210,7 +215,7 @@ Run it again (dry run first) after deploying a build whose purge changed, and ch
 
 Vercel and Railway are **not** connected to GitHub: a push to `main` runs CI and deploys nothing, and nothing else deploys automatically. Both services are deployed by hand, from a commit that passed CI (`.github/workflows/ci.yml`), so the running code equals a commit on GitHub. Both CLIs upload files from disk, uncommitted changes included, so deploy from a clean tree of that commit, from the repo root.
 
-**Owner path (P1 rollout):** `zsh scripts/p1-rollout.sh deploy`, or with `--dry-run` for the checks and the plan alone. It refuses unless the checkout is `main`, clean and equal to `origin/main`, `ci.yml` has a successful run for the commit (`gh run list --commit`) and `FV_RELAY_ENABLED` is off on Railway (it reads the variable list only through a helper that prints facts such as on/off, never a value). Then it runs the commands below in this order and checks that the web app answers 200; a re-run skips the verifier upload while `/health` already reports the commit. It stops while the relay is on: it is the first step of the rollout, and later deploys use the commands below.
+**Owner path:** `zsh scripts/p1-rollout.sh deploy`, or with `--dry-run` for the checks and the plan alone. It refuses unless the checkout is `main`, clean and equal to `origin/main`, `ci.yml` has a successful run for the commit (`gh run list --commit`) and `FV_RELAY_ENABLED` is off on Railway (it reads the variable list only through a helper that prints facts such as on/off, never a value; `railway variable set FV_RELAY_ENABLED=false --service verify` switches it off). Then it runs the commands below in this order and checks that the web app answers 200; a re-run skips the verifier upload while `/health` already reports the commit. Its other steps (`chain`, `relay`) belong to the copies on Solana and are not needed for a release.
 
 The commands it runs, the reference:
 
@@ -232,7 +237,16 @@ cp -R .vercel "$D/"                             # the project link is not in git
 vercel --cwd "$D" --prod --yes
 ```
 
-The verifier goes first, so the new web app goes live in front of the verifier of the same commit (against an older one, whose `/health` has no `relay`, it shows the wallet flow).
+The verifier goes first, so the new web app goes live in front of the verifier of the same commit.
+
+**The release with the own record (December 2026), in this order:**
+
+1. `railway variable set FV_RELAY_ENABLED=false --service verify`: no tap is copied to Solana any more. Copies already queued run out within ten minutes.
+2. `zsh scripts/p1-rollout.sh deploy`: verifier, then web app. For the minutes in between, the old web app runs in front of the new verifier. It then shows no line about saving after a tap, and "Not saved to the public record this time" after a condition check, although both are saved.
+3. The marketplace (its own repository) right after. Its privacy page and the one here say that checks are no longer copied to Solana, which is true from step 1 on. If the release moves to another month, change `COPIES_ENDED` in `apps/web/src/app/privacy/page.tsx`.
+4. The checks under [After both are up](#after-both-are-up). `NEXT_PUBLIC_EXPERT_PAGES` stays unset on Vercel.
+
+On its first start the verifier adds the column `passports.chain_copy` and replaces the invented shop "Parfümerie X, Düsseldorf" by "FlaconVault" on the passes that were created with it.
 
 Changing variables:
 

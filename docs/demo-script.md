@@ -1,5 +1,7 @@
 # Demo video (≤ 3 min): script
 
+Written for the hackathon video of October 2026 and kept as it was. Since December 2026 the pages have other words ("Seal genuine" without the tap number, "This is not a new tap" instead of "Repeated tap", "See the bottle's pass"), and `/certify`, `/scan` and `/market` answer only on a deployment with `NEXT_PUBLIC_EXPERT_PAGES=true`. Scenes 1, 3, 4, 5b and 6 need such a deployment. Scenes 2 and 5a work everywhere.
+
 Rule from the briefing: every scene runs for real, nothing is rendered. Wording follows briefing §16 (a handling and provenance record, not a damage record). One take per scene: a screen recording of the phone plus a second camera on bottle, card and hand.
 
 | # | Sec. | Scene | Picture | Voice-over | Preparation |

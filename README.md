@@ -1,38 +1,44 @@
 # FlaconVault
 
-**Sealed at first hand. Readable on the secondary market.**
+**A seal for perfume bottles that answers your phone, and a pass that shows who sealed the bottle.**
 
-FlaconVault is an NFC seal and a public passport on Solana for collectible perfume. One phone tap checks the seal, the passport shows how the bottle has been handled, and a USDC escrow pays the seller when the scans before shipping and after receipt agree.
+You hold your phone to the seal. A web page says whether the seal is ours and answers. The bottle's pass shows who sealed it, and when its seal was checked. No app, no account.
 
-**The problem.** Rare, vintage and niche perfume is resold on photos and the seller's word. A buyer cannot check whether the seal is the original one, or whether the bottle spent hours in a hot delivery van.
+**The problem.** Rare, vintage and niche perfume is resold on photos and the seller's word. A buyer can't see whether the seal on a bottle is the original one.
 
-**What FlaconVault adds.**
+- **Seal:** an NXP NTAG 424 DNA sticker over the bottle neck or on the carton. Every reading gives a new code and a number that only goes up. Only the verification server can check them, so a link that was used before is refused.
+- **Pass:** one public page per bottle: who sealed it and when, the batch code, when its seal was last checked, and its history.
+- **What it proves, and what it doesn't:** the chip shows that the seal is genuine and answers. It doesn't show what is in the bottle, how full it is or whether it has been opened: see [What a passport claims](#what-a-passport-claims) and [Security model and known limits](#security-model-and-known-limits).
 
-- **Seal:** an NXP NTAG 424 DNA sticker over the bottle neck. Every tap returns a fresh checksum and a counter that only goes up. Only the verification server can check them, so a reused tap link is rejected, and a torn sticker stops answering.
-- **Card:** an insert card in a small 3D-printed holder with indicators for heat (the 40 °C field turns dark for good), humidity (60 % RH) and UV, read by the phone camera.
-- **Passport:** the server signs every witnessed scan, and the scanner's wallet anchors it on Solana as its own ScanProof account. The passport lists the bottle's registration, its sealing, the anchored scans and the escrow sales made through the app, plus the sightings of taps made without a wallet.
-- **Escrow:** USDC waits in a program-owned vault until the seller's pre-ship scan and the buyer's receipt scan agree. If they disagree, an admin decides; deadlines refund the buyer when the seller does not ship and pay the seller when the buyer never scans.
-
-**Why Solana.** The record has to outlive any one shop, platform or server, and the payment has to follow the evidence. The program accepts only scans the server signed and keeps at most one ScanProof per tap (one per seal and counter). Anyone can read a passport straight from the chain without going through our server, and the escrow settles in USDC against those same accounts.
-
-The chip verifies the seal, not what is inside the bottle, and a grade describes the recorded handling, not the condition of the contents: see [What a passport claims](#what-a-passport-claims) and [Security model and known limits](#security-model-and-known-limits).
-
-Built for the Colosseum Crypto World's Fair hackathon · Solana **devnet** (test network, test USDC) · tested with real stickers on an iPhone.
-
-## Try it
-
-No sticker needed: open the passport of the sealed bottle (first row below), press **Check live on-chain**, then open the escrow release transaction.
+**Where it stands (December 2026).** The seal check and the pass run from our own database: a check is saved there at once, and no page waits for a network. New passes are still created on Solana's test network. The next step makes sealing a bottle work without it. A copy on a blockchain then becomes an extra for people who want one. The store isn't open yet.
 
 | | |
 |---|---|
-| A sealed bottle (Tom Ford · Rose d'Amalfi, real sticker) | https://app.flaconvault.com/p/SN-2026-000007 |
-| A complete escrow sale on devnet (2026-09-24, two browser dev wallets, simulated taps) | [release transaction](https://explorer.solana.com/tx/2oEXVqFVJ6kg6ubCrLFVGFzGV6QB67WMPVzhij99aT8RBsVoWbw1UfkcvxzP83gcrU4xx4iXpHAwwcw18sJFBLhv?cluster=devnet) · every step in [`docs/devnet.md`](docs/devnet.md#history-on-devnet) |
-| App | **https://app.flaconvault.com** |
-| Market (escrow) | https://app.flaconvault.com/market |
-| Programs on devnet | flacon [`7dCr825i…eAcWL`](https://explorer.solana.com/address/7dCr825ibTyE6Y5oPHP2RCmUi5qFPCaKdZmE9TYeAcWL?cluster=devnet) · escrow [`9vabBySt…ScexKL`](https://explorer.solana.com/address/9vabByStbAqKH6sM6fuf8HhfGZbV3993Ncp3uZScexKL?cluster=devnet) |
+| A sealed bottle (Tom Ford, Rose d'Amalfi, real sticker) | https://app.flaconvault.com/p/SN-2026-000007 |
+| The seal check | https://app.flaconvault.com |
 | Verifier health | https://verify.flaconvault.com/health |
+| The marketplace (a separate application, not open yet) | https://flaconvault.com |
 
-A buyer needs no app and no wallet: tapping the sticker with an iPhone opens the result page ("Seal genuine · Tap N") with a link to the passport. On every passport, **Check live on-chain** reads the Passport account straight from Solana in the browser and compares its grade and its number of anchored scans with what our server shows. Taps made without a wallet appear in the history as sightings; they are not anchored and not part of that count.
+The seal check and the pass are described in [`apps/web/README.md`](apps/web/README.md), the server in [`apps/verify/README.md`](apps/verify/README.md).
+
+## The hackathon version
+
+The first version was built in autumn 2026 for the Colosseum Crypto World's Fair hackathon, with Solana at its centre. All of it is still in this repository. On the live site its wallet pages are switched off since December 2026 (`NEXT_PUBLIC_EXPERT_PAGES=true` shows them, for example locally), and taps are no longer copied to the chain. The programs and the entries from that time stay on Solana's test network. The rest of this file describes that version.
+
+It adds to the seal and the pass:
+
+- **Card:** an insert card in a small 3D-printed holder with indicators for heat (the 40 °C field turns dark for good), humidity (60 % RH) and UV, read by the phone camera.
+- **Passport on Solana:** the server signs every witnessed scan, and the scanner's wallet anchors it on Solana as its own ScanProof account.
+- **Escrow:** USDC waits in a program-owned vault until the seller's pre-ship scan and the buyer's receipt scan agree. If they disagree, an admin decides; deadlines refund the buyer when the seller does not ship and pay the seller when the buyer never scans.
+
+**Why Solana.** The idea was a record that outlives any one shop, platform or server, and a payment that follows the evidence. The program accepts only scans the server signed and keeps at most one ScanProof per tap (one per seal and counter). Anyone can read such a passport straight from the chain without going through our server, and the escrow settles in USDC against those same accounts.
+
+| | |
+|---|---|
+| A complete escrow sale on devnet (2026-09-24, two browser dev wallets, simulated taps) | [release transaction](https://explorer.solana.com/tx/2oEXVqFVJ6kg6ubCrLFVGFzGV6QB67WMPVzhij99aT8RBsVoWbw1UfkcvxzP83gcrU4xx4iXpHAwwcw18sJFBLhv?cluster=devnet) · every step in [`docs/devnet.md`](docs/devnet.md#history-on-devnet) |
+| Programs on devnet | flacon [`7dCr825i…eAcWL`](https://explorer.solana.com/address/7dCr825ibTyE6Y5oPHP2RCmUi5qFPCaKdZmE9TYeAcWL?cluster=devnet) · escrow [`9vabBySt…ScexKL`](https://explorer.solana.com/address/9vabByStbAqKH6sM6fuf8HhfGZbV3993Ncp3uZScexKL?cluster=devnet) |
+
+A pass with a copy on Solana can be compared with it on its page, under "How this record is kept": the browser reads the Passport account straight from Solana.
 
 ## How it works
 
@@ -62,7 +68,7 @@ The seal is a **handling and provenance record, not a damage record**. The chip 
 | C | a triggered heat (40 °C) or humidity (60 % RH) indicator | stays C |
 | VOID | the seal recorded as opened, or confirmed dead on chain | stays VOID |
 
-The app and the docs say "Seal genuine · Tap 14" and "Heat: above 40 °C recorded", and never "damaged", "NFT" or "tamper-proof through blockchain" (the verifier keeps the list in `apps/verify/fv/strings.py`).
+The app and the docs say "Seal genuine" and "Heat: above 40 °C recorded", and never "damaged", "NFT" or "tamper-proof through blockchain" (the verifier keeps the list in `apps/verify/fv/strings.py`).
 
 ## Tested on real hardware
 
@@ -113,8 +119,10 @@ cp .env.example .env
 echo "FV_SERVER_ED25519_SEED=$(uv run python -c 'import secrets; print(secrets.token_hex(32))')" >> .env
 uv run uvicorn fv.main:app --port 8787 --reload
 
-# 3. web app on http://localhost:3000 (second terminal, repo root); the flag turns on the simulator UI and demo tools
+# 3. web app on http://localhost:3000 (second terminal, repo root); the first flag turns on the simulator UI and demo
+#    tools, the second the pages for partners (/scan, /certify, /market, /wallet)
 echo "NEXT_PUBLIC_DEV_SIMULATOR=true" >> apps/web/.env.local
+echo "NEXT_PUBLIC_EXPERT_PAGES=true" >> apps/web/.env.local
 npm run web:dev
 ```
 

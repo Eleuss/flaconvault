@@ -2,6 +2,8 @@
 
 How to program an NTAG 424 DNA sticker, bind it to a passport, read the indicator card and run the flows on real phones. The procedure that works comes first; what did not work is at the end.
 
+`/certify`, `/scan` and `/market` answer only on a web app with `NEXT_PUBLIC_EXPERT_PAGES=true` (`apps/web/.env.example` has it on for local work, production has it off). A tap (`/t`) and the passes (`/p`) work everywhere.
+
 ## 0. HTTPS for the phone
 
 WebNFC and the camera (`getUserMedia`) only run in a secure context; a phone treats `http://192.168.x.x` as insecure.
@@ -22,8 +24,8 @@ The verifier must then run with `FV_KEY_MODE=sdmbackend` and `FV_SDM_DERIVE=lega
 ## 2. First real tap
 
 1. Verifier with the simulator off (`FV_DEV_SIMULATOR=false`) and the real master key.
-2. Tap the sticker with an iPhone (background NFC opens Safari) → `/t` shows **"Seal genuine · Tap N"**, or "Chip genuine, but not assigned to a passport" for a chip that is not bound yet.
-3. Replay: read the sticker once with an NFC reader app (NFC Tools, TagInfo) and copy the URL it shows (`…/t?picc_data=…&cmac=…`; that read counts as a tap). Open the copied URL in Safari once (**"Seal genuine · Tap N"**), then open the same URL again, or after a newer tap → **"Repeated tap"** (its counter is not above the last one seen). Reopening the result page (`/t?tap=…`, where the first tap lands) only shows the stored result again, not a replay.
+2. Tap the sticker with an iPhone (background NFC opens Safari) → `/t` shows **"Seal genuine"**, or "This seal has no pass" for a chip that is not bound yet.
+3. Replay: read the sticker once with an NFC reader app (NFC Tools, TagInfo) and copy the URL it shows (`…/t?picc_data=…&cmac=…`; that read counts as a tap). Open the copied URL in Safari once (**"Seal genuine"**), then open the same URL again, or after a newer tap → **"This is not a new tap"** (its counter is not above the last one seen). Reopening the result page (`/t?tap=…`, where the first tap lands) is not a replay: after three minutes it shows "Result from …" with the time of the check.
 
 ## 3. Bind the chip to a passport
 
@@ -61,8 +63,8 @@ UNREADABLE never lowers the grade; it only marks the scan "review recommended". 
 
 ### iPhone (works end to end)
 
-- **One tap, then the scan:** a background NFC read lands on `/t?tap=<id>` ("Seal genuine · Tap N"). **"Check condition · Photograph the card"** opens `/scan?adopt=<id>`: the scan starts a session and adopts that tap (`POST /api/verify` with `tapId` and its single-use token). The verifier accepts a tap once, from `/t`, with verdict VALID, and at most 180 seconds old (`ADOPT_WINDOW_S` in `apps/verify/fv/service.py`). No second tap is needed.
-- **Certified scans (tier 3/4, partner):** "Check condition" on `/t` always makes an owner, seller or buyer scan (tier ≤ 2): its link carries no tier. Certified scans start on the certified scan page: `/certify` → "Go to scan" (`/scan?role=4&tier=4&site=<siteId>`, the birth scan of a new passport) or `/scan?role=4&tier=3&site=<siteId>` (a certification of a bottle that already has a passport). The server signs a certified scan only for the partner wallet connected at "Get signature", so on iPhone: "Select Wallet" → WalletConnect → approve in the wallet app → "Start session" → tap the seal (Safari loads the tag link into the scan tab and returns to the scan page with its tier, role and site; if the wallet button shows "Connect", press it once) → photo → "Get signature" → sign. Without WalletConnect an iPhone cannot certify; the scan page says "This browser cannot sign a certified scan".
+- **One tap, then the scan:** a background NFC read lands on `/t?tap=<id>` ("Seal genuine"). **"Check the bottle's condition"** (only with the expert pages on) opens `/scan?adopt=<id>`: the scan starts a session and adopts that tap (`POST /api/verify` with `tapId` and its single-use token). The verifier accepts a tap once, from `/t`, with verdict VALID, and at most 180 seconds old (`ADOPT_WINDOW_S` in `apps/verify/fv/service.py`). No second tap is needed.
+- **Certified scans (tier 3/4, partner):** "Check the bottle's condition" on `/t` always makes an owner, seller or buyer scan (tier ≤ 2): its link carries no tier. Certified scans start on the certified scan page: `/certify` → "Go to scan" (`/scan?role=4&tier=4&site=<siteId>`, the birth scan of a new passport) or `/scan?role=4&tier=3&site=<siteId>` (a certification of a bottle that already has a passport). The server signs a certified scan only for the partner wallet connected at "Get signature", so on iPhone: "Select Wallet" → WalletConnect → approve in the wallet app → "Start session" → tap the seal (Safari loads the tag link into the scan tab and returns to the scan page with its tier, role and site; if the wallet button shows "Connect", press it once) → photo → "Get signature" → sign. Without WalletConnect an iPhone cannot certify; the scan page says "This browser cannot sign a certified scan".
 - **Signing:** Safari has no injected wallet and iOS has no Mobile Wallet Adapter. Two ways work:
   - **WalletConnect** (shown once `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID`, a Reown Cloud project id, is set): the modal deep-links into Phantom, Solflare or Backpack, the user approves there and returns to Safari.
   - **"Continue in Phantom" / "Continue in Solflare":** the wallets' *browse* universal links (`https://phantom.com/ul/browse/<url>?ref=<ref>`, `https://solflare.com/ul/v1/browse/<url>?ref=<ref>`) reopen the scan at the signing step inside the wallet's own browser (`apps/web/src/lib/wallet-links.ts`), where the injected wallet signs natively (owner, seller and buyer scans only: a certified scan needs the partner wallet connected before "Get signature", which in Safari means WalletConnect). The same links appear on the wallet button of other pages on iPhone. Verified on 2026-10-11 end to end.

@@ -41,7 +41,9 @@ Read these before setting any variable.
 | `FV_SERVER_KEY_ID` | the key id registered for that public key | must match the on-chain registry entry |
 | `FV_ADMIN_TOKEN` | **secret**, e.g. `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` | `x-admin-token` for `POST /api/reconcile`, `GET /api/admin/status`, `POST /api/admin/purge-seed` and `POST /api/dev/reset` (simulator only: it wipes and reseeds the database). While it is empty all of them answer 403, the reset included; the background reconcile loop runs anyway |
 | `FV_BUILD_SHA` | `git rev-parse HEAD` of the deployed commit, set before every deploy | shown as `build` by `GET /health`. A `railway up` upload carries no commit, so set it right before each `railway up` (see Deploying). `RAILWAY_GIT_COMMIT_SHA` (set only by Railway's GitHub deploys, which this project does not use) counts only while `FV_BUILD_SHA` is unset |
-| `FV_MARKET_KEYS` | empty until sealing is switched on, then `1:<public key of the marketplace, 64 hex characters>` | not a secret; the private half stays with the marketplace ([`sealing-api.md`](sealing-api.md)). Empty: `/api/sealing/…` answers 503 `sealing_off` |
+| `FV_MARKET_KEYS` | empty until sealing is switched on, then `1:<public key of the marketplace, 64 hex characters>` | not a secret; the private half stays with the marketplace ([`sealing-api.md`](sealing-api.md)). Empty: `/api/sealing/…` answers 503 `sealing_off`. This is also the way to stop sealing at once |
+| `FV_SEALS_PER_DAY` | `100` (default) | sealings in 24 hours, the finished and the open ones. `0`: nothing can be sealed. There is no setting for "no limit" |
+| `FV_CHANGES_PER_DAY` | `5` (default) | corrections and closings of passes in 24 hours, together. `0`: nothing can be corrected or closed |
 | `FV_NONCE_TTL_S` | `90` | scan session lifetime |
 | `FV_RATE_LIMIT_PER_MIN` | `60` (default) | per-client (IPv4 address, IPv6 /64) request budget for every POST route, `GET /t` and the resume `GET /api/verify/<id>` (429 `rate_limited`; `GET /t` sends a browser to the web app's `/t?error=busy` instead) |
 | `FV_REPORT_LIMIT_PER_HOUR` | `3` (default) | unverified SEAL_DEAD reports per client and hour (429 `report_limited`) |
@@ -60,7 +62,7 @@ Read these before setting any variable.
 | `FV_ALLOW_SIM_WITH_REAL_KEYS` | `false` | default `false`; only for tests against a local validator (the startup check refuses it with a program id on a shared cluster) |
 | `FV_SDM_LRP` | `false` | default `false`; the stickers are AES, 24-byte (LRP) input is refused |
 | `FV_WEB_URL` | `https://app.flaconvault.com` | redirect target of `/t` |
-| `FV_VERIFIER_HOST` | `https://verify.flaconvault.com` | the verifier's own public URL |
+| `FV_VERIFIER_HOST` | `https://verify.flaconvault.com` | the verifier's own public URL. The marketplace signs it with every request, so with `FV_MARKET_KEYS` set the verifier refuses to start without a public https address here |
 | `FV_CORS_ORIGINS` | `https://app.flaconvault.com` | comma-separated web origins; no `localhost` |
 | `FV_RECONCILE_INTERVAL_S` | `60` | the background reconcile loop. It also forgets the IP addresses that no rate limit needs any more; the privacy page says "for a few minutes", so keep it at a minute. `0` disables the loop |
 | `FV_RECONCILE_TIMEOUT_S` | `600` | a pending scan without its ScanProof account after this many seconds becomes `failed` |
@@ -129,6 +131,8 @@ The public record (`docs/public-record.md`) lets a genuine tap land on chain wit
 To stop sending at once, set `FV_RELAY_ENABLED=false` and redeploy. Nothing changes for visitors: every scan stays saved in our own database, and the web shows the same pages.
 
 ### Rolling back
+
+Once a bottle has been sealed on the marketplace, never go back to a verifier from before sealing: it knows only one chip key and answers "Seal not recognised" for every newer seal, and it doesn't know that a pass can be our own. Empty `FV_MARKET_KEYS` to stop sealing, and repair forward.
 
 To the build before the own record (`1338da6`): set `FV_RELAY_ENABLED=false` first and leave it off, because that build copies the taps of every pass while the relay is on. The new column `passports.chain_copy` doesn't disturb it. That build's web still names Solana and says "Not saved to the public record this time" while the relay is off, so put web and verifier back together.
 

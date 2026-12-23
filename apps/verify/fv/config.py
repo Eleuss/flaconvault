@@ -153,6 +153,8 @@ class Settings:
     trusted_proxy_hops: int = 1                            # FV_TRUSTED_PROXY_HOPS — proxies in front of the app (X-Forwarded-For)
     max_json_body: int = 64 * 1024                         # FV_MAX_JSON_BODY — request body limit in bytes (not /api/media)
     build_sha: str = ""                                    # FV_BUILD_SHA (or RAILWAY_GIT_COMMIT_SHA) — commit shown by GET /health
+    seals_per_day: int = 100                               # FV_SEALS_PER_DAY — sealings in 24 hours, finished and open ones; 0 = none
+    changes_per_day: int = 5                               # FV_CHANGES_PER_DAY — corrections and closings in 24 hours, together; 0 = none
     market_keys: str = field(default="", repr=False)       # FV_MARKET_KEYS — public keys of the marketplace, "1:<hex>[,2:<hex>]" (fv.market); empty = sealing is off
     media_retention_s: int = 7 * 86400                     # FV_MEDIA_RETENTION_S — kept media no scan references is deleted after this (0 = never)
     # public record relay (docs/public-record.md §9.1)
@@ -342,6 +344,9 @@ class Settings:
                     "FV_SDM_DERIVE=legacy (stickers written with the NFC Developer App) or FV_KEY_MODE=diversified, together "
                     "with the secret FV_MASTER_KEY")
             problems += self.chip_key_problems()
+            if self.market_public_keys and (not self.verifier_host.startswith("https://") or is_local_rpc(self.verifier_host)):
+                problems.append("FV_MARKET_KEYS is set, but FV_VERIFIER_HOST is not the public https address of this service: the "
+                                "marketplace signs that address, so every request would be refused as signature_invalid")
         elif self.key_mode != "factory":
             if not self.allow_sim_with_real_keys:
                 problems.append(
@@ -459,6 +464,8 @@ def settings_from_env() -> Settings:
         max_json_body=int(e("FV_MAX_JSON_BODY") or 64 * 1024),
         build_sha=e("FV_BUILD_SHA") or e("RAILWAY_GIT_COMMIT_SHA") or "",
         market_keys=e("FV_MARKET_KEYS") or "",
+        seals_per_day=int(e("FV_SEALS_PER_DAY") or 100),
+        changes_per_day=int(e("FV_CHANGES_PER_DAY") or 5),
         media_retention_s=int(e("FV_MEDIA_RETENTION_S") or 7 * 86400),
         cluster=e("FV_CLUSTER") or "devnet",
         relay_enabled=_bool(e("FV_RELAY_ENABLED"), False),

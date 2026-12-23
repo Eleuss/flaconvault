@@ -166,8 +166,10 @@ def test_a_release_does_not_have_them(tmp_path):
         for method, path in EXPERT:
             r = c.request(method, path, **({"json": {}} if method == "POST" else {}))
             assert (r.status_code, r.json()) == (404, {"detail": "Not Found"}), path
-        for path in ("/health", "/t", f"/api/passport/{OWN}", f"/api/passport/{OWN}/metadata.json", "/api/registry", "/api/sites"):
+        for path in ("/health", "/t", f"/api/passport/{OWN}", "/api/registry", "/api/sites"):
             assert c.get(path, follow_redirects=False).status_code in (200, 302), path
+        # the description of a wallet's asset, and a pass of our own has none
+        assert c.get(f"/api/passport/{OWN}/metadata.json").status_code == 404
         paths = {p for r in app.routes if (p := getattr(r, "path", None))}
         assert not {re.sub(r"\?.*", "", p) for _, p in EXPERT} & paths
 

@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from fv import arweave, relayer, routes_admin, routes_api, routes_chain, routes_dev, routes_tag
+from fv import arweave, relayer, routes_admin, routes_api, routes_chain, routes_dev, routes_sealing, routes_tag
 from fv.bodylimit import BodySizeLimit
 from fv.chain import Rpc, decode_registry, pda_registry
 from fv.config import Settings, settings_from_env
@@ -181,6 +181,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                        allow_methods=["*"], allow_headers=["*"], expose_headers=["Retry-After"])
     app.include_router(routes_api.router)
     app.include_router(routes_tag.router)
+    app.include_router(routes_sealing.router)
     app.include_router(routes_chain.router)
     if settings.expert_api:
         app.include_router(routes_api.expert)

@@ -5,8 +5,8 @@ import json
 import re
 from urllib.parse import quote
 
-from fv.db import (events_for, get_passport, has_event_type, latest_scan_with_indicators, partner_pubkeys, passport_stats_confirmed,
-                   recent_confirmed_serials_for, seals_for)
+from fv.db import (ORIGIN_CHAIN, corrected_at, events_for, get_passport, has_event_type, latest_scan_with_indicators,
+                   partner_pubkeys, passport_stats_confirmed, recent_confirmed_serials_for, seals_for)
 from fv.enums import UNREGISTERED, EventType, Grade, Tamper, Tier
 from fv.proof import serial_hash, uid_hash
 
@@ -203,6 +203,7 @@ def passport_view(conn, serial: str) -> dict | None:
         "concentration": p["concentration"], "volumeMl": p["volume_ml"],
         "asset": p["asset"], "issuer": p["issuer"], "issuerLabel": p["issuer_label"],
         "grade": Grade.VOID if p["void"] else p["grade"], "void": bool(p["void"]), "createdAt": p["created_at"],
+        "correctedAt": corrected_at(conn, serial),
         "example": p["serial"] in EXAMPLE_SERIALS,
         "seals": [seal_view(s) for s in seals],
         "sealStatus": seal_status,
@@ -223,9 +224,10 @@ GRADE_LETTERS = {Grade.A: "A", Grade.B: "B", Grade.C: "C", Grade.D: "D", Grade.V
 
 
 def passport_metadata(conn, serial: str, web_url: str) -> dict | None:
-    """Metaplex-style metadata JSON for the passport's Core asset (`uri`): name, image, link to the public page."""
+    """Metaplex-style metadata JSON for the passport's Core asset (`uri`): name, image, link to the public page. A pass of
+    our own has no such asset."""
     p = get_passport(conn, serial)
-    if not p:
+    if not p or p["origin"] != ORIGIN_CHAIN:
         return None
     grade = Grade.VOID if p["void"] else p["grade"]
     page = f"{web_url.rstrip('/')}/p/{quote(serial, safe='')}"

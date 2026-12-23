@@ -39,8 +39,8 @@ def market_app(settings, keys: str = TWO_KEYS):
     app = create_app(settings)
 
     @app.post(PATH)
-    def echo(body: bytes = Depends(fv.market.signed_body)):
-        return {"body": body.decode()}
+    def echo(signed: fv.market.Signed = Depends(fv.market.signed_request)):
+        return {"body": signed.body.decode()}
     return app
 
 

@@ -17,7 +17,7 @@ from fv.proof import passport_after_scan
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 TABLES = ("passports", "seals", "events", "attesters", "nonces", "taps", "sim_tags", "media", "escrow_orders", "chain_state",
-          "arweave_queue", "relay_tx", "relay_budget", "market_requests")
+          "arweave_queue", "relay_tx", "relay_budget", "market_requests", "sealings", "pass_log")
 ORDER_RELEASED, ORDER_DISPUTE = 5, 7   # escrow ORDER_STATE_*
 ORIGIN_CHAIN, ORIGIN_OWN = "chain", "own"   # passports.origin
 
@@ -66,8 +66,10 @@ def migrate(conn: sqlite3.Connection, schema: str) -> None:
       * passports.chain_copy (is this pass copied to Solana? 0 for every pass that was there before the column),
       * passports.origin ('chain' for every pass that was there before the column), concentration and volume_ml,
       * seals.key_no and taps.key_no (every chip from before the columns has key 1).
-    New tables (relay_tx, relay_budget: the public-record relay; market_requests) otherwise need nothing here: schema.sql creates them
-    with CREATE TABLE IF NOT EXISTS before this runs. Idempotent; a no-op on a fresh database.
+    New tables (relay_tx, relay_budget: the public-record relay; market_requests, sealings, pass_log) otherwise need nothing
+    here: schema.sql creates them with CREATE TABLE IF NOT EXISTS before this runs. An index on a column added here has to be
+    made here too: schema.sql runs first, when an older database doesn't have the column yet. Idempotent; a no-op on a fresh
+    database.
     """
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(taps)").fetchall()}
     for col, decl in (("adopt_hash", "TEXT"), ("adopted_at", "INTEGER"), ("key_no", "INTEGER NOT NULL DEFAULT 1")):
@@ -240,6 +242,12 @@ def upsert_seal(conn, *, uid_hash: str, uid_hex: str, serial: str, kind: int, la
     return get_seal_by_hash(conn, uid_hash)  # type: ignore[return-value]
 
 
+def insert_seal(conn, *, uid_hash: str, uid_hex: str, serial: str, kind: int, key_no: int, last_counter: int, attached_at: int) -> None:
+    """The seal of a pass of our own. A plain INSERT: a chip that has a seal raises sqlite3.IntegrityError and stays where it is."""
+    conn.execute("INSERT INTO seals(uid_hash, uid_hex, serial, kind, key_no, last_counter, attached_at) VALUES(?,?,?,?,?,?,?)",
+                 (uid_hash.lower(), uid_hex.upper(), serial, kind, key_no, last_counter, attached_at))
+
+
 def advance_seal_counter(conn, uid_hash: str, counter: int) -> None:
     conn.execute("UPDATE seals SET last_counter=? WHERE uid_hash=? AND last_counter<?", (counter, uid_hash.lower(), counter))
 
@@ -257,6 +265,11 @@ def last_counter_unregistered(conn, uid_hex: str, key_no: int = 1) -> int:
     r = conn.execute("SELECT MAX(ctr) FROM taps WHERE uid_hex=? AND key_no=? AND verdict IN ('VALID','UNREGISTERED')",
                      (uid_hex.upper(), key_no)).fetchone()
     return int(r[0] or 0)
+
+
+def corrected_at(conn, serial: str) -> int | None:
+    """When the details of a pass were last corrected (fv.sealing), None if they never were."""
+    return conn.execute("SELECT MAX(ts) FROM pass_log WHERE serial=? AND action='correct'", (serial,)).fetchone()[0]
 
 
 def seal_key_numbers(conn) -> set[int]:

@@ -151,7 +151,8 @@ class EventBody(BaseModel):
 def health(request: Request, conn=Depends(get_conn), settings: Settings = Depends(get_settings)):
     """Liveness and status flags (no balances, no keys). Answers while the relay is off: the web's TapGate needs it."""
     return {"ok": True, "keyId": settings.server_key_id, "pubkeyHex": proof.public_key(settings.server_seed).hex(),
-            "simulator": settings.dev_simulator, "programId": settings.program_id or None,
+            "simulator": settings.dev_simulator, "sealing": bool(settings.market_public_keys),
+            "programId": settings.program_id or None,
             "build": getattr(settings, "build_sha", "") or None, "arweave": arweave.health(settings),
             "cluster": settings.cluster,
             "relay": relayer.relay_health(conn, settings, getattr(request.app.state, "relay", None))}

@@ -4,6 +4,9 @@ A VALID /t tap of a registered, live seal is saved in our own database at once, 
 sighting). Tap views carry `record`, that entry (or the condition check that took its place, fv.record), and `copy`,
 its copy on Solana. Only a pass with a copy has one (fv.relayer): there the tap is also queued as a TAP, due once the
 adopt window has passed, unless a scan session adopts the tap first (its CHECK then takes the counter).
+
+The tap of a chip without a pass carries `sealing`: "open" while the chip is being put on a bottle (fv.sealing), "done" once
+it has a pass.
 """
 from __future__ import annotations
 
@@ -18,12 +21,12 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from fv import proof, record, relayer
+from fv import proof, record, relayer, sealing
 from fv.config import Settings
 from fv.db import (Database, get_seal_by_uid, get_tap, insert_event, insert_tap_random_id, now, purge_invalid_taps,
                    transaction)
 from fv.deps import get_conn, get_db, get_settings
-from fv.enums import ActorKind, EventType, INVALID, Indicator, NO_RESPONSE, Purpose, Tamper, Tier, VALID
+from fv.enums import ActorKind, EventType, INVALID, Indicator, NO_RESPONSE, Purpose, Tamper, Tier, UNREGISTERED, VALID
 from fv.ratelimit import rate_limit
 from fv.service import authenticate_tap, check_tap, new_adopt_token
 from fv.strings import tap_message
@@ -129,8 +132,9 @@ def _land_tap(request: Request, conn, settings: Settings, *, uid: str | None, ct
             tap = None                                 # nothing to show and no replay state: not persisted
         else:
             adopt_hash = None
-            if verdict == VALID:
-                # one-time capability for /api/verify to adopt this tap (only its sha256 is stored)
+            if verdict == VALID or (verdict == UNREGISTERED and settings.market_public_keys):
+                # one-time capability for this tap: /api/verify can adopt a genuine one, sealing uses that of a chip
+                # without a pass (only the token's sha256 is stored)
                 token, adopt_hash = new_adopt_token()
             tap = insert_tap_random_id(conn, ts=ts, source="t", uid_hex=chk.uid_hex, ctr=chk.counter, cmac=chk.cmac_hex,
                                        verdict=verdict, serial=chk.serial, message=message, adopt_hash=adopt_hash,
@@ -148,13 +152,14 @@ def _land_tap(request: Request, conn, settings: Settings, *, uid: str | None, ct
                                actor_kind=ActorKind.NONE, ts=ts, due_at=ts + relayer.TAP_DUE_DELAY_S,
                                bundle_fields=tap_fields(ts), now=ts)
         saved = record_and_copy(conn, settings, tap)
+        sealing_state = sealing.tap_state(conn, tap, ts) if tap else None
         _maybe_purge(conn, ts)
     if _wants_json(request):
         if tap is None:
             return JSONResponse({"tapId": None, "ts": ts, "verdict": INVALID, "counter": None, "uid": None, "serial": None,
                                  "serialHash": None, "uidHash": None, "sealKind": None, "sealDead": None, "message": message,
-                                 **saved})
-        out = {**tap_view(tap, chk.seal, raw_uid=settings.expert_api), **saved}
+                                 **saved, "sealing": None})
+        out = {**tap_view(tap, chk.seal, raw_uid=settings.expert_api), **saved, "sealing": sealing_state}
         if token:
             out["tapToken"] = token
         return JSONResponse(out)
@@ -169,4 +174,5 @@ def get_tap_row(tap_id: int = Path(ge=1, le=MAX_ID), conn=Depends(get_conn), set
     if not tap:
         raise HTTPException(404, "tap not found")
     seal = get_seal_by_uid(conn, tap["uid_hex"]) if tap["uid_hex"] else None
-    return {**tap_view(tap, seal, raw_uid=settings.expert_api), **record_and_copy(conn, settings, tap)}
+    return {**tap_view(tap, seal, raw_uid=settings.expert_api), **record_and_copy(conn, settings, tap),
+            "sealing": sealing.tap_state(conn, tap, now())}

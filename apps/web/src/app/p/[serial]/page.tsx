@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { Info, ShieldCheck, ShieldOff, type LucideIcon } from "lucide-react";
 import { Grade } from "@flaconvault/proof";
 import { getPassport, type Passport } from "@/lib/api";
-import { CLUSTER, PROGRAM_ID } from "@/lib/config";
+import { EXPERT_PAGES, PROGRAM_ID } from "@/lib/config";
 import { longDate } from "@/lib/dates";
 import { hasOpenReport, lastChecked, passHistory, sealedBy } from "@/lib/pass-history";
 import { sealPlace } from "@/lib/seal-result";
@@ -72,7 +72,7 @@ export default async function PassPage({ params }: Props) {
 
       <section className="mt-12">
         <h2 className="headline text-2xl">History</h2>
-        <p className="mt-1 text-muted">Who sealed the bottle and when its seal was checked.</p>
+        <p className="mt-1 text-muted">What happened to the bottle&apos;s seal, newest first. Dates are in German time.</p>
         <ol className="card mt-4 divide-y divide-line">
           {lines.map((l) => (
             <li key={l.key} className="px-4 py-3 text-sm">
@@ -94,12 +94,7 @@ export default async function PassPage({ params }: Props) {
 
       <Fold title="How this record is kept" className="mt-12">
         <p>FlaconVault keeps this record. The seal is checked with a key only we hold, so nobody else can repeat that step.</p>
-        {p.asset && PROGRAM_ID && (
-          <>
-            <p>A copy of this pass was made on {CLUSTER === "mainnet" ? "Solana" : "Solana's test network"}. New checks are no longer copied.</p>
-            <ChainCopy serialHash={p.serialHash} grade={p.void ? Grade.VOID : p.grade} copiedScans={p.stats.onChainScanCount} />
-          </>
-        )}
+        {EXPERT_PAGES && p.asset && PROGRAM_ID && <ChainCopy serialHash={p.serialHash} grade={p.void ? Grade.VOID : p.grade} copiedScans={p.stats.onChainScanCount} />}
       </Fold>
       <p className="mt-6 text-sm text-muted">Anyone can read this page. It doesn&apos;t name the owner.</p>
     </div>

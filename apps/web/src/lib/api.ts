@@ -67,7 +67,6 @@ export async function get<T>(path: string, fetchImpl: typeof fetch = fetch, base
   }
 }
 export const getPassport = (serial: string) => get<Passport>(`/api/passport/${encodeURIComponent(serial)}`);
-export const getPassports = () => get<PassportListItem[]>(`/api/passports`);
 /** Largest tap id the verifier accepts: 2^63 − 1 (SQLite INTEGER, apps/verify routes_tag MAX_ID). */
 const MAX_TAP_ID = "9223372036854775807";
 /**
@@ -78,7 +77,7 @@ export function validTapId(id: string | null | undefined): id is string {
   // digit strings of equal length compare like the numbers they spell
   return typeof id === "string" && /^[1-9]\d{0,18}$/.test(id) && (id.length < MAX_TAP_ID.length || id <= MAX_TAP_ID);
 }
-/** A malformed id is "missing" without asking the verifier (its 422 would otherwise show "server did not answer"). */
+/** A malformed id is "missing" without asking the verifier (its 422 would otherwise read as an outage). */
 export const getTap = (id: string): Promise<ApiResult<TapView>> =>
   validTapId(id) ? get<TapView>(`/api/tap/${encodeURIComponent(id)}`) : Promise.resolve({ status: "missing" });
 export const getAttester = (pubkey: string) => get<Attester>(`/api/attester/${encodeURIComponent(pubkey)}`);

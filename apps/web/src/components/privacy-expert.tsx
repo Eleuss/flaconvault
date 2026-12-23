@@ -26,6 +26,10 @@ export function PrivacyExpert() {
           level, the role, the country and the time. The photos, the place and the kind of device stay on our server.
         </p>
         <p>Keep faces, documents and anything personal out of the photos. They leave your browser only when you save the check or press &ldquo;Get signature&rdquo;.</p>
+        <p>
+          Photos and reports that a seal doesn&apos;t answer are limited per person. For that, your IP address stays in our service&apos;s
+          memory for up to a day after an upload and up to an hour after a report.
+        </p>
       </PrivacySection>
 
       <PrivacySection title="When you use your own wallet">
@@ -60,8 +64,9 @@ export function PrivacyExpert() {
 
       <PrivacySection title="Services your browser talks to">
         <p>
-          With a wallet connected: a Solana server, which sees your IP address and wallet address; your wallet app; and the WalletConnect
-          and Reown relay if you connect that way. &ldquo;Continue in Phantom&rdquo; and &ldquo;Continue in Solflare&rdquo; open this site in the wallet
+          The wallet pages, and a pass that you compare with its copy, ask a Solana server. It sees your IP address and what you look up,
+          with a wallet connected also the wallet&apos;s address. Then there is your wallet app, and the WalletConnect and Reown relay if you
+          connect that way. &ldquo;Continue in Phantom&rdquo; and &ldquo;Continue in Solflare&rdquo; open this site in the wallet
           app with a one-time reference to your signed check. The Solana explorer and the Arweave gateway open only when you follow a
           link to them.
         </p>

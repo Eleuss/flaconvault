@@ -54,7 +54,7 @@ export type ClusterName = "devnet" | "mainnet" | "localnet";
 const CLUSTERS: readonly ClusterName[] = ["devnet", "mainnet", "localnet"];
 /**
  * NEXT_PUBLIC_SOLANA_CLUSTER: `devnet`, `mainnet` or `localnet` (case and surrounding blanks ignored). Unset, empty or
- * anything else is devnet, so a typo shows the test-phase notice instead of hiding it.
+ * anything else is devnet, so a typo never makes entries of the test network look like real ones.
  */
 export function parseCluster(raw: string | undefined): ClusterName {
   const v = firstSet(raw).toLowerCase();

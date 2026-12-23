@@ -21,7 +21,7 @@ import { ResultPage } from "./result-page";
  * fail as expired.
  */
 export function TapGate({ params, handOver }: { params: TagParams; handOver: boolean }) {
-  const [state, setState] = useState<"checking" | "down" | { back: string | null }>("checking");
+  const [state, setState] = useState<GateState>("checking");
   useEffect(() => {
     let alive = true;
     const session = handOver ? scanSession.active() : null;
@@ -41,7 +41,13 @@ export function TapGate({ params, handOver }: { params: TagParams; handOver: boo
     const id = setTimeout(() => window.location.replace(back), 1500);
     return () => clearTimeout(id);
   }, [params, handOver]);
+  return <GatePage state={state} />;
+}
 
+type GateState = "checking" | "down" | { back: string | null };
+
+/** What the phone shows until the tap has gone on. */
+export function GatePage({ state }: { state: GateState }) {
   if (state === "down") {
     return <ResultPage {...DOWN} role="alert"><button onClick={() => window.location.reload()} className="btn w-full">{DOWN.button}</button></ResultPage>;
   }

@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getHealth, getPassport, getTap, type Passport } from "@/lib/api";
 import { DEV_SIMULATOR, EXPERT_PAGES } from "@/lib/config";
-import { effectiveVerdict, passportHref, tapLanding } from "@/lib/format";
+import { conditionCheckHref, effectiveVerdict, passportHref } from "@/lib/format";
 import { CONTACT_URL, SEAL_EXPLAINED, SEAL_EXPLAINED_URL } from "@/lib/links";
-import { FRESH_S, sealResult, type SealResult } from "@/lib/seal-result";
+import { FRESH_S, NOT_RECOGNISED, sealResult, type SealResult } from "@/lib/seal-result";
 import { BUSY, FAILED, HOW_CHECKED, NOT_LOADED, NO_TAP, SAVED_TODAY, WHAT_IS_STORED, howChecked } from "@/lib/seal-texts";
 import type { TapView } from "@/lib/verify-api";
 import { FreshUntil } from "@/components/fresh-until";
@@ -22,8 +22,8 @@ const TAP_PARAMS = ["uid", "ctr", "cmac", "picc_data", "enc"] as const;
 
 /**
  * Where a seal's link leads (`?uid&ctr&cmac` or `?picc_data&cmac`), and where the verifier sends the phone back to: with
- * the result (`?tap=<id>&k=<token>`), or with `?error=busy` (the tap is unused and its parameters come along) or
- * `?error=failed`.
+ * the result (`?tap=<id>&k=<token>`), or with `?error=busy` (the tap is unused and its parameters come along),
+ * `?error=failed`, or `?error=not_recognised` (no chip of ours made this link, so there is nothing stored to show).
  */
 export default async function SealCheckPage({ searchParams }: { searchParams: Promise<Search> }) {
   const raw = await searchParams;
@@ -35,6 +35,7 @@ export default async function SealCheckPage({ searchParams }: { searchParams: Pr
     if (again) return <LoadAgain message={BUSY} href={`/t?${again}`} />;
   }
   if (error === "failed") return <ResultPage {...FAILED}><HowToTap /></ResultPage>;
+  if (error === "not_recognised") return <Result tap={null} result={NOT_RECOGNISED} conditionHref={null} />;
 
   const tap = q("tap"), k = q("k");
   if (!tap) {
@@ -62,8 +63,7 @@ export default async function SealCheckPage({ searchParams }: { searchParams: Pr
   const result = sealResult({ tap: t, pass, nowS: Math.floor(Date.now() / 1000) });
   if (!result) return <LoadAgain message={NOT_LOADED} href={retry} />;
 
-  const { conditionHref } = tapLanding(t, tap, k);
-  const show = (r: SealResult) => <Result tap={t} result={r} conditionHref={EXPERT_PAGES && !pass?.void ? conditionHref : null} />;
+  const show = (r: SealResult) => <Result tap={t} result={r} conditionHref={EXPERT_PAGES && !pass?.void ? conditionCheckHref(t, tap, k) : null} />;
   const later = result.freshFor == null ? null : sealResult({ tap: t, pass, nowS: t.ts + FRESH_S + 1 });
   return (
     <>
@@ -73,16 +73,16 @@ export default async function SealCheckPage({ searchParams }: { searchParams: Pr
   );
 }
 
-function Result({ tap, result: r, conditionHref }: { tap: TapView; result: SealResult; conditionHref: string | null }) {
-  const href = r.leadsTo === "pass" && tap.serial ? passportHref(tap.serial) : r.leadsTo === "contact" ? CONTACT_URL : SEAL_EXPLAINED_URL;
+function Result({ tap, result: r, conditionHref }: { tap: TapView | null; result: SealResult; conditionHref: string | null }) {
+  const href = r.leadsTo === "pass" && tap?.serial ? passportHref(tap.serial) : r.leadsTo === "contact" ? CONTACT_URL : SEAL_EXPLAINED_URL;
   return (
-    <ResultPage state={r.state} text={r.text} facts={r.facts} title={r.state === "earlier" ? <>Result from <LocalTime ts={tap.ts} /></> : r.title}>
+    <ResultPage state={r.state} text={r.text} facts={r.facts} title={r.state === "earlier" && tap ? <>Result from <LocalTime ts={tap.ts} /></> : r.title}>
       <Link href={href} className="btn w-full">{r.button}</Link>
       {conditionHref && r.state === "genuine" && <Link href={conditionHref} className="btn-outline mt-3 w-full">Check the bottle&apos;s condition</Link>}
       {r.saved && <p className="mt-4 text-sm text-muted">{SAVED_TODAY} <Link href="/privacy" className="link">{WHAT_IS_STORED}</Link></p>}
       <Fold title={HOW_CHECKED} className="mt-10">
         {/* an unrecognised link carries whatever number somebody typed into it */}
-        {howChecked(r.state === "not_recognised" ? null : tap.counter).map((line) => <p key={line}>{line}</p>)}
+        {howChecked(r.state === "not_recognised" || !tap ? null : tap.counter).map((line) => <p key={line}>{line}</p>)}
       </Fold>
     </ResultPage>
   );

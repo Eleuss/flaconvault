@@ -1,8 +1,13 @@
 "use client";
 import { useState } from "react";
+import { CLUSTER } from "@/lib/config";
 import { addrUrl, liveCheckVerdict } from "@/lib/format";
 
-/** For people who want to see for themselves: compares the copy of a pass on Solana with what this page shows. */
+/**
+ * About the copy that a pass from the test phase has on Solana, and a button that compares its grade and the number of
+ * copied checks with our record. The button makes the visitor's browser ask a Solana server, so this is a part of the
+ * expert pages (NEXT_PUBLIC_EXPERT_PAGES).
+ */
 export function ChainCopy({ serialHash, grade, copiedScans }: { serialHash: string; grade: number; copiedScans?: number | null }) {
   const [state, setState] = useState<"idle" | "loading" | "failed" | { address: string; text: string }>("idle");
   const compare = async () => {
@@ -18,7 +23,8 @@ export function ChainCopy({ serialHash, grade, copiedScans }: { serialHash: stri
   };
   return (
     <div>
-      <button onClick={compare} disabled={state === "loading"} className="btn-outline btn-sm">{state === "loading" ? "Comparing…" : "Compare the copy with this page"}</button>
+      <p>A copy of this pass was made on {CLUSTER === "mainnet" ? "Solana" : "Solana's test network"}. New checks are no longer copied.</p>
+      <button onClick={compare} disabled={state === "loading"} className="btn-outline btn-sm mt-3">{state === "loading" ? "Comparing…" : "Compare the copy with our record"}</button>
       <p className="mt-2" role="status">
         {state === "failed" && "The copy didn't load. Try again in a moment."}
         {typeof state === "object" && <>{state.text} <a href={addrUrl(state.address)} target="_blank" rel="noreferrer" className="link">See it in the Solana explorer</a></>}

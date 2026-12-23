@@ -90,7 +90,8 @@ def tag_landing(request: Request, uid: str | None = None, ctr: str | None = None
     """
     Plain mirror: ?uid&ctr&cmac — encrypted SUN (NFC Developer App / sdm-backend `/tag`, `/tagtt`): ?picc_data&cmac[&enc].
     A genuine tap of a dead seal answers NO_RESPONSE (no adoption token, no sighting). A request without a parsable
-    chip UID is not stored at all (it redirects to the plain web /t page).
+    chip UID is not stored at all: a forged or damaged link, whose phone goes to the web /t page with
+    ?error=not_recognised (that page warns), or no tap at all, which goes to the plain /t page (how to tap).
 
     A phone never stays on this service: over the rate limit it goes to the web /t page with ?error=busy and the tap's
     own parameters, after an unexpected error with ?error=failed. A caller that wants JSON gets the 429 or the 500.
@@ -157,7 +158,7 @@ def _land_tap(request: Request, conn, settings: Settings, *, uid: str | None, ct
             out["tapToken"] = token
         return JSONResponse(out)
     if tap is None:
-        return _to_web(settings)
+        return _to_web(settings, error="not_recognised" if any((uid, ctr, cmac, picc_data, enc)) else None)
     return _to_web(settings, tap=tap["id"], k=token)
 
 

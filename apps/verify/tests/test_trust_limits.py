@@ -35,6 +35,18 @@ def test_token_bucket():
     assert len(small._buckets) <= 4                                 # memory stays bounded
 
 
+def test_a_client_is_forgotten_once_nothing_is_held_back_for_it():
+    lim = RateLimiter.per_minute(3)                                 # one token back every 20 s
+    lim.hit("a", now=0.0)
+    assert [lim.hit("b", now=0.0) for _ in range(4)] == [True, True, True, False]
+    lim.forget_idle(now=19.0)
+    assert set(lim._buckets) == {"a", "b"}
+    lim.forget_idle(now=21.0)
+    assert set(lim._buckets) == {"b"} and not lim.hit("b", cost=2, now=21.0)    # what is still held back stays held back
+    lim.forget_idle(now=61.0)
+    assert lim._buckets == {} and lim.hit("b", cost=3, now=61.0)
+
+
 def _app(settings, monkeypatch, per_min="3", reports="1000"):
     from fv.main import create_app
     monkeypatch.setenv("FV_RATE_LIMIT_PER_MIN", per_min)

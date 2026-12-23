@@ -83,7 +83,7 @@ die() {
 usage() {
   DIED=1
   print -r -- "So starten: zsh scripts/p1-rollout.sh <schritt> [--dry-run]" >&2
-  print -r -- "Schritte, in dieser Reihenfolge: deploy, chain, relay, rotate-keys. status zeigt nur an." >&2
+  print -r -- "Für einen neuen Stand: deploy. Nur für Kopien auf Solana danach: chain, relay. rotate-keys bei Bedarf, status zeigt nur an." >&2
   exit 1
 }
 
@@ -659,8 +659,7 @@ confirm() {   # one question; anything but j/ja/y/yes stops without changes
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# step 1: deploy (docs/deploy.md, Deploying). The verifier goes first, then the web app: the new web app offers the
-# public record only while /health reports `relay`, and the relay stays off until step relay.
+# step 1: deploy (docs/deploy.md, Deploying). The verifier goes first, then the web app.
 
 clip() {   # <text> <max>: at most <max> characters, cut at a word boundary, with … when cut
   local s=$1 n=$2
@@ -1145,7 +1144,7 @@ step_relay() {
     "Vielleicht dauert der Neustart noch, oder der Start wurde verweigert (railway logs --service verify). Nochmal starten oder Claude fragen."
   print -r -- "$(date -u +%FT%TZ) relay on, relay.ok" >> "$LOG"
   title "Fertig"
-  ok "Das Relay ist an: Scans ohne Wallet landen jetzt im öffentlichen Register."
+  ok "Das Relay ist an: Taps von Pässen mit Kopie werden auf Solana kopiert."
   relay_report "$pub"
   say ""
   say "Danach (empfohlen): zsh scripts/p1-rollout.sh rotate-keys"

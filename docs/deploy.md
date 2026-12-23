@@ -41,7 +41,7 @@ Read these before setting any variable.
 | `FV_ADMIN_TOKEN` | **secret**, e.g. `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` | `x-admin-token` for `POST /api/reconcile`, `GET /api/admin/status`, `POST /api/admin/purge-seed` and `POST /api/dev/reset` (simulator only: it wipes and reseeds the database). While it is empty all of them answer 403, the reset included; the background reconcile loop runs anyway |
 | `FV_BUILD_SHA` | `git rev-parse HEAD` of the deployed commit, set before every deploy | shown as `build` by `GET /health`. A `railway up` upload carries no commit, so set it right before each `railway up` (see Deploying). `RAILWAY_GIT_COMMIT_SHA` (set only by Railway's GitHub deploys, which this project does not use) counts only while `FV_BUILD_SHA` is unset |
 | `FV_NONCE_TTL_S` | `90` | scan session lifetime |
-| `FV_RATE_LIMIT_PER_MIN` | `60` (default) | per-client (IPv4 address, IPv6 /64) request budget for every POST route, `GET /t` and the resume `GET /api/verify/<id>` (429 `rate_limited`) |
+| `FV_RATE_LIMIT_PER_MIN` | `60` (default) | per-client (IPv4 address, IPv6 /64) request budget for every POST route, `GET /t` and the resume `GET /api/verify/<id>` (429 `rate_limited`; `GET /t` sends a browser to the web app's `/t?error=busy` instead) |
 | `FV_REPORT_LIMIT_PER_HOUR` | `3` (default) | unverified SEAL_DEAD reports per client and hour (429 `report_limited`) |
 | `FV_TRUSTED_PROXY_HOPS` | `1` (default) | Railway's edge is one proxy; the client IP comes from `X-Forwarded-For` only behind it |
 | `FV_MAX_JSON_BODY` | `65536` (default) | request body limit in bytes for every route and method except `POST /api/media` (413 `request_too_large`) |
@@ -59,7 +59,7 @@ Read these before setting any variable.
 | `FV_WEB_URL` | `https://app.flaconvault.com` | redirect target of `/t` |
 | `FV_VERIFIER_HOST` | `https://verify.flaconvault.com` | the verifier's own public URL |
 | `FV_CORS_ORIGINS` | `https://app.flaconvault.com` | comma-separated web origins; no `localhost` |
-| `FV_RECONCILE_INTERVAL_S` | `60` | `0` disables the background reconcile loop |
+| `FV_RECONCILE_INTERVAL_S` | `60` | the background reconcile loop. It also forgets the IP addresses that no rate limit needs any more; the privacy page says "for a few minutes", so keep it at a minute. `0` disables the loop |
 | `FV_RECONCILE_TIMEOUT_S` | `600` | a pending scan without its ScanProof account after this many seconds becomes `failed` |
 | `FV_ARWEAVE` | `false` | `true` only with a funded Irys key; failures are logged as errors and reported by `GET /health` (`arweave`: status flags and short codes only) and `GET /api/admin/status` (full detail), and the reconcile job's archiving queue retries what failed (media first, then the bundle) |
 | `FV_IRYS_KEY_JSON` | **secret**, only with `FV_ARWEAVE=true` | a separate Solana keypair (64-number JSON array) used only to pay Irys, never the deploy wallet |
@@ -109,6 +109,7 @@ Read these before setting any variable.
 5. The tap is saved without a network: `curl -s https://verify.flaconvault.com/api/tap/<tap id>` shows `"record": {"state": "saved", …}` and `"copy": null`, and the sticker's pass page shows today as "Seal last checked".
 6. `curl -s https://verify.flaconvault.com/health` shows `"relay": {"enabled": false, "ok": false}`: nothing is copied to Solana.
 7. The pages for partners are off: `curl -s -o /dev/null -w '%{http_code}\n' https://app.flaconvault.com/market` prints `404`.
+8. A forged seal gets a warning: `curl -s -o /dev/null -w '%{redirect_url}\n' 'https://verify.flaconvault.com/t?picc_data=00&cmac=00'` prints `https://app.flaconvault.com/t?error=not_recognised`, and that page says "Seal not recognised".
 
 ## Public record relay (devnet rollout)
 
@@ -128,9 +129,9 @@ To stop sending at once, set `FV_RELAY_ENABLED=false` and redeploy. Nothing chan
 
 To the build before the own record (`1338da6`): set `FV_RELAY_ENABLED=false` first and leave it off, because that build copies the taps of every pass while the relay is on. The new column `passports.chain_copy` doesn't disturb it. That build's web still names Solana and says "Not saved to the public record this time" while the relay is off, so put web and verifier back together.
 
-The rollback for the public record is `FV_RELAY_ENABLED=false` on this build (above), never an older verifier build on the same volume. A verifier from before the public record (main `8fc705b` or older) does not know visitor scans: it shows their city, note and device on the passport page, takes a visitor's off-chain reading as the passport header, and with `FV_ARWEAVE=true` uploads those scans to Arweave for good, and a visitor's card photos as soon as any wallet scan names their hash. This build's web offers "Save to the public record" only while `/health` reports `relay`, so against an older verifier it shows the wallet flow; but a scan page opened before the switch still offers the button, and the older verifier signs that visitor's scan as an ordinary scan and shows the city typed with it.
+The rollback for the public record is `FV_RELAY_ENABLED=false` on this build (above), never a verifier from before the public record (main `8fc705b` or older) on the same volume. Such a verifier does not know visitor scans: it shows their city, note and device on the passport page, takes a visitor's off-chain reading as the passport header, and with `FV_ARWEAVE=true` uploads those scans to Arweave for good, and a visitor's card photos as soon as any wallet scan names their hash. This build's web offers "Save to the bottle's history" whatever `/health` says, but only with `NEXT_PUBLIC_EXPERT_PAGES=true`. Keep that off in front of an older verifier: it signs a visitor's scan as an ordinary scan and shows the city typed with it.
 
-If an older verifier must run on this volume anyway:
+If such a verifier must run on this volume anyway:
 
 1. Roll the web back first, to a build from before the public record.
 2. Set `FV_RELAY_ENABLED=false`, `FV_ARWEAVE=false` and `FV_MEDIA_RETENTION_S=0` (`railway variable set FV_RELAY_ENABLED=false FV_ARWEAVE=false FV_MEDIA_RETENTION_S=0 --service verify`; this redeploys this build). Keep all three until this build or a later one runs again: the older build must not archive anything, and with retention `0` it does not delete the visitors' photos it no longer sees.
@@ -241,9 +242,9 @@ The verifier goes first, so the new web app goes live in front of the verifier o
 
 **The release with the own record (December 2026), in this order:**
 
-1. `railway variable set FV_RELAY_ENABLED=false --service verify`: no tap is copied to Solana any more. Copies already queued run out within ten minutes.
+1. `railway variable set FV_RELAY_ENABLED=false --service verify`: no tap is copied to Solana any more. Copies already queued run out within ten minutes. Until the new verifier is up, the old web app says "Not saved to the public record this time" after a tap. The tap is saved all the same. Start step 2 right away.
 2. `zsh scripts/p1-rollout.sh deploy`: verifier, then web app. For the minutes in between, the old web app runs in front of the new verifier. It then shows no line about saving after a tap, and "Not saved to the public record this time" after a condition check, although both are saved.
-3. The marketplace (its own repository) right after. Its privacy page and the one here say that checks are no longer copied to Solana, which is true from step 1 on. If the release moves to another month, change `COPIES_ENDED` in `apps/web/src/app/privacy/page.tsx`.
+3. The marketplace (its own repository) right after. Its privacy page and the one here say that checks are no longer copied to Solana, which is true from step 1 on. If the release moves to another month, change `COPIES_ENDED` in `apps/web/src/app/privacy/page.tsx` and the month in the documents (`grep -rnE "De[cz]ember 2026" README.md docs`).
 4. The checks under [After both are up](#after-both-are-up). `NEXT_PUBLIC_EXPERT_PAGES` stays unset on Vercel.
 
 On its first start the verifier adds the column `passports.chain_copy` and replaces the invented shop "Parfümerie X, Düsseldorf" by "FlaconVault" on the passes that were created with it.

@@ -2,7 +2,7 @@
 
 **A seal for perfume bottles that answers your phone, and a pass that shows who sealed the bottle.**
 
-You hold your phone to the seal. A web page says whether the seal is ours and answers. The bottle's pass shows who sealed it, and when its seal was checked. No app, no account.
+You hold your phone to the seal. A web page says whether the seal is ours and answers. The bottle's pass shows who sealed it, and when its seal was checked. No app, no account. Tested with iPhones; a Google Pixel 6 doesn't open the current stickers.
 
 **The problem.** Rare, vintage and niche perfume is resold on photos and the seller's word. A buyer can't see whether the seal on a bottle is the original one.
 
@@ -10,7 +10,7 @@ You hold your phone to the seal. A web page says whether the seal is ours and an
 - **Pass:** one public page per bottle: who sealed it and when, the batch code, when its seal was last checked, and its history.
 - **What it proves, and what it doesn't:** the chip shows that the seal is genuine and answers. It doesn't show what is in the bottle, how full it is or whether it has been opened: see [What a passport claims](#what-a-passport-claims) and [Security model and known limits](#security-model-and-known-limits).
 
-**Where it stands (December 2026).** The seal check and the pass run from our own database: a check is saved there at once, and no page waits for a network. New passes are still created on Solana's test network. The next step makes sealing a bottle work without it. A copy on a blockchain then becomes an extra for people who want one. The store isn't open yet.
+**Where it stands (December 2026).** The seal check and the pass run from our own database: a check is saved there at once, and no page waits for a network. New passes are still created on Solana's test network. The next step makes sealing a bottle work without it. The store isn't open yet.
 
 | | |
 |---|---|
@@ -23,7 +23,7 @@ The seal check and the pass are described in [`apps/web/README.md`](apps/web/REA
 
 ## The hackathon version
 
-The first version was built in autumn 2026 for the Colosseum Crypto World's Fair hackathon, with Solana at its centre. All of it is still in this repository. On the live site its wallet pages are switched off since December 2026 (`NEXT_PUBLIC_EXPERT_PAGES=true` shows them, for example locally), and taps are no longer copied to the chain. The programs and the entries from that time stay on Solana's test network. The rest of this file describes that version.
+The first version was built in autumn 2026 for the Colosseum Crypto World's Fair hackathon, with Solana at its centre. Its programs and wallet pages are still in this repository; the old passport page is in the history (commit `1338da6`). On the live site the wallet pages are switched off since December 2026 (`NEXT_PUBLIC_EXPERT_PAGES=true` shows them, for example locally), and taps are no longer copied to the chain. The programs and the entries from that time stay on Solana's test network. The rest of this file describes that version; the limits of the chip and the stickers still apply.
 
 It adds to the seal and the pass:
 
@@ -38,7 +38,7 @@ It adds to the seal and the pass:
 | A complete escrow sale on devnet (2026-09-24, two browser dev wallets, simulated taps) | [release transaction](https://explorer.solana.com/tx/2oEXVqFVJ6kg6ubCrLFVGFzGV6QB67WMPVzhij99aT8RBsVoWbw1UfkcvxzP83gcrU4xx4iXpHAwwcw18sJFBLhv?cluster=devnet) · every step in [`docs/devnet.md`](docs/devnet.md#history-on-devnet) |
 | Programs on devnet | flacon [`7dCr825i…eAcWL`](https://explorer.solana.com/address/7dCr825ibTyE6Y5oPHP2RCmUi5qFPCaKdZmE9TYeAcWL?cluster=devnet) · escrow [`9vabBySt…ScexKL`](https://explorer.solana.com/address/9vabByStbAqKH6sM6fuf8HhfGZbV3993Ncp3uZScexKL?cluster=devnet) |
 
-A pass with a copy on Solana can be compared with it on its page, under "How this record is kept": the browser reads the Passport account straight from Solana.
+With `NEXT_PUBLIC_EXPERT_PAGES=true` a pass can be compared with its copy on Solana, on its page under "How this record is kept": the browser reads the Passport account straight from Solana.
 
 ## How it works
 
@@ -81,7 +81,7 @@ The app and the docs say "Seal genuine" and "Heat: above 40 °C recorded", and n
 
 - The server proves that a tap URL came from the genuine chip and has not been presented before, and that it reached the server within a 90-second scan session (or, on the one-tap iPhone path, at most 180 seconds before the scan adopts it). It does not prove when the chip was read: a URL read off the sticker with an NFC app and never opened is accepted once, until a newer tap supersedes it. It does not prove what is inside the bottle, and a genuine sticker moved to another bottle is not detected by the chip alone.
 - Indicator and fill readings are currently reported by the scanning phone and signed as sent. The escrow program compares the readings of the two scans but does not itself require a card reading; the web order page offers only scans with heat and humidity read.
-- Transaction entries in the history (registration, sealing, anchored scans, sales) come from the chain, not from the client: the verifier records one only after decoding a confirmed transaction signed by the actor, and it takes the facts (price, seal kind, counters, match, attester, tier, role) from the instruction and the program's accounts and events. Sightings (taps the server verified without a wallet) and unverified seal reports are off chain and labelled as such: a seal report appears as "reported · unverified" and never voids a passport.
+- Transaction entries in the history (registration, sealing, anchored scans, sales) come from the chain, not from the client: the verifier records one only after decoding a confirmed transaction signed by the actor, and it takes the facts (price, seal kind, counters, match, attester, tier, role) from the instruction and the program's accounts and events. Taps and checks without a wallet, and reports that a seal doesn't answer, are entries in the verifier's own database. A report appears as "A visitor reported that the seal doesn't answer", marked "Not checked yet", and never voids a passport.
 - The verifier's simulator is off in production (`/health` reports it), and the verifier refuses to start with forgeable key settings.
 - Pending scans stay private: no message, signature or nonce of an unanchored scan appears in public views, and the wallet-app resume link works only while its scan is pending. Certified tiers and the vault/partner roles are signed only for wallets in the on-chain partner registry.
 - VOID and C are sticky; A/B/D follow the latest scan. A C from a triggered heat or humidity indicator, or a VOID passport, stays that way, while the next scan corrects a single low fill reading. The verifier applies this rule on every confirmation and in its reconcile job, and the flacon program has enforced it on chain since the devnet upgrade of 2026-10-16 (before it, a later scan could still overwrite C or VOID on chain).
@@ -154,11 +154,11 @@ CI (`.github/workflows/ci.yml`) runs all of these on every push to `main` and ev
 | Data contracts, shared vectors (TS · Python · Rust) | done |
 | Verifier: encrypted SUN, replay, nonce, signatures, authenticated history | done, live at verify.flaconvault.com |
 | Anchor programs flacon + escrow | done, on devnet (upgraded 2026-10-16) |
-| Web: tap result, scan flow, passport, certification, market, Solana Action (Blink) to reserve a listing | done, live at app.flaconvault.com |
+| Web: tap result, scan flow, passport, certification, market, Solana Action (Blink) to reserve a listing | done; the seal check and the pass are live at app.flaconvault.com, the other pages are switched off there since December 2026 |
 | Real stickers (NTAG 424 DNA, encrypted SUN) | done on iPhone; a Google Pixel 6 does not open this batch's tap link |
 | Camera indicator reading of the physical card | done (frame mode); humidity colour to be confirmed against the indicator datasheet |
 | Escrow seller protection, key revocation, partner removal | done, live on devnet since 2026-10-16 |
 | Arweave archiving of photos and scan bundles via Irys | built and tested on Irys devnet (2026-09-24); the live verifier's Irys wallet is empty, so current scans are not archived |
 | Attester binding in the signed message, multisig authorities | next |
 
-More: what is stored where: https://app.flaconvault.com/privacy (`apps/web/src/app/privacy/page.tsx`; it refers data requests to the operator named in the legal notice on flaconvault.com) · devnet addresses [`docs/devnet.md`](docs/devnet.md) · hardware runbook [`docs/hardware-day.md`](docs/hardware-day.md) · hosting [`docs/deploy.md`](docs/deploy.md) · demo video script [`docs/demo-script.md`](docs/demo-script.md) · original briefing (German) [`docs/Dev-Briefing_v2.md`](docs/Dev-Briefing_v2.md).
+More: what is stored where: https://app.flaconvault.com/privacy (`apps/web/src/app/privacy/page.tsx`; it says how to ask for your data or have it deleted) · devnet addresses [`docs/devnet.md`](docs/devnet.md) · hardware runbook [`docs/hardware-day.md`](docs/hardware-day.md) · hosting [`docs/deploy.md`](docs/deploy.md) · demo video script [`docs/demo-script.md`](docs/demo-script.md) · original briefing (German) [`docs/Dev-Briefing_v2.md`](docs/Dev-Briefing_v2.md).

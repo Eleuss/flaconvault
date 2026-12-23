@@ -11,7 +11,6 @@ const config: Config = {
         ink: "var(--ink)",
         muted: "var(--muted)",
         line: "var(--line)",
-        field: "var(--field)",
         sage: { DEFAULT: "var(--sage)", hover: "var(--sage-hover)" },
         link: "var(--link)",
         ok: { DEFAULT: "var(--ok)", tint: "var(--ok-tint)" },

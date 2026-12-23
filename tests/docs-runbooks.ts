@@ -160,10 +160,10 @@ describe("runbooks match the code", () => {
   });
 
   it("the certification scene is a certified scan (the tier 3/4 scan page), not the tap page's owner scan", () => {
-    // the code the docs rely on: the condition check from /t (tapLanding) carries no tier, scan-flow certifies only tier 3/4, and
+    // the code the docs rely on: the condition check from /t (conditionCheckHref) carries no tier, scan-flow certifies only tier 3/4, and
     // /certify's "Go to scan" opens the tier 4 page
     const format = read("apps/web/src/lib/format.ts");
-    const landing = format.slice(format.indexOf("export function tapLanding"), format.indexOf("export function verdictText"));
+    const landing = format.slice(format.indexOf("export function conditionCheckHref"), format.indexOf("export function verdictText"));
     expect(landing).to.include("/scan?adopt=").and.not.to.match(/tier=/);
     expect(read("apps/web/src/components/scan-flow.tsx")).to.match(/const certified = qTier === Tier\.CERTIFIED \|\| qTier === Tier\.BIRTH;/);
     expect(read("apps/web/src/components/certify-console.tsx")).to.match(/href=\{`\/scan\?role=4&tier=4&site=\$\{form\.siteId\}`\}[^\n]*Go to scan/);

@@ -84,7 +84,6 @@ export function CertifyConsole() {
   const serialOk = isValidSerial(serial);
 
   const isPartner = !!(registry && wallet.publicKey && (registry.partners.includes(wallet.publicKey.toBase58()) || registry.authority === wallet.publicKey.toBase58()));
-  const site = registry?.sites.find((s) => s.siteId === form.siteId);
 
   const mintCore = async () => {
     if (!wallet.connected) return;

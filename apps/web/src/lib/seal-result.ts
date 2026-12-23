@@ -36,18 +36,30 @@ const bottle = (pass: Passport | null): string | null =>
 const facts = (...rows: Array<[string, string | null | undefined]>): Fact[] =>
   rows.flatMap(([label, value]) => (value ? [{ label, value }] : []));
 
+/** A link in the form of a seal's link that no chip of ours worked out: a forged seal, or a link that was cut or changed. */
+export const NOT_RECOGNISED: SealResult = {
+  facts: [], saved: false, freshFor: null, state: "not_recognised", title: "Seal not recognised",
+  text: "We can't match this link to a FlaconVault seal. Hold your phone to the seal again. If this page comes back, don't rely on the seal.",
+  button: "How the seal works", leadsTo: "explanation",
+};
+
 /**
- * `pass` is null when it didn't load: the result then stands without the bottle's name. Null for a result word this page
- * doesn't know, which must never look like a verdict.
+ * `pass` is null when it didn't load. Null, the page then offers to load the result again, for a result word this page
+ * doesn't know, which must never look like a verdict, and for a genuine tap without its pass: the pass may be closed.
  */
 export function sealResult({ tap, pass, nowS }: { tap: TapView; pass: Passport | null; nowS: number }): SealResult | null {
   const age = nowS - tap.ts;
   const fresh = age <= FRESH_S;
   const ask = "If the bottle is being offered to you, ask the seller why before you pay.";
   const plain = { facts: [], saved: false, freshFor: null };
+  const earlier = {
+    state: "earlier" as const, title: `Result from ${longDateTime(tap.ts)}`,
+    text: "This page shows an earlier check, not a new one. Hold your phone to the seal to check it now.",
+  };
   switch (effectiveVerdict(tap)) {
     case "NO_RESPONSE": {
-      const since = pass?.events.filter((e) => e.type === EventType.SEAL_DEAD && e.status === "confirmed").at(-1)?.ts;
+      // the entry of this very seal: a bottle can have two, taken out of use on different days
+      const since = pass?.events.filter((e) => e.type === EventType.SEAL_DEAD && e.status === "confirmed" && (!e.sealUidHash || e.sealUidHash === tap.uidHash)).at(-1)?.ts;
       return {
         ...plain, state: "dead", title: "This seal is out of use",
         text: `We took it out of use and closed the bottle's pass. ${ask}`,
@@ -56,8 +68,9 @@ export function sealResult({ tap, pass, nowS }: { tap: TapView; pass: Passport |
       };
     }
     case "VALID": {
+      if (!pass) return null;
       const now = { saved: fresh && savedInHistory(tap.record), freshFor: fresh ? FRESH_S - age : null };
-      if (pass?.void) {
+      if (pass.void) {
         return {
           ...now, state: "closed", title: "This bottle's pass is closed",
           text: `${fresh ? "The seal answers, but its pass is no longer in use." : "Its pass is no longer in use."} ${ask}`,
@@ -67,13 +80,12 @@ export function sealResult({ tap, pass, nowS }: { tap: TapView; pass: Passport |
       }
       if (!fresh) {
         return {
-          ...now, state: "earlier", title: `Result from ${longDateTime(tap.ts)}`,
-          text: "This page shows an earlier check, not a new one. Hold your phone to the seal to check it now.",
+          ...now, ...earlier,
           facts: facts(["Result then", "Seal genuine"], ["Belongs on", bottle(pass)], ["Pass number", tap.serial]),
           button: "See the bottle's pass", leadsTo: "pass",
         };
       }
-      const attached = pass?.seals.find((s) => s.uidHash === tap.uidHash)?.attachedAt;
+      const attached = pass.seals.find((s) => s.uidHash === tap.uidHash)?.attachedAt;
       const place = [sealPlace(tap.sealKind), attached == null ? null : longDate(attached)].filter(Boolean).join(", ");
       return {
         ...now, state: "genuine", title: "Seal genuine",
@@ -88,13 +100,12 @@ export function sealResult({ tap, pass, nowS }: { tap: TapView; pass: Passport |
       text: "The link comes from an earlier tap. Hold your phone to the seal again. If this page comes back, the seal may be a copy.",
       button: "How the seal works", leadsTo: "explanation",
     };
-    case "INVALID": return {
-      ...plain, state: "not_recognised", title: "Seal not recognised",
-      text: "We can't match this link to a FlaconVault seal. Hold your phone to the seal again. If this page comes back, don't rely on the seal.",
-      button: "How the seal works", leadsTo: "explanation",
-    };
-    case "UNREGISTERED": return {
-      ...plain, state: "no_pass", title: "This seal has no pass",
+    case "INVALID": return NOT_RECOGNISED;
+    // the bottle may have got its pass since, so an old page says when this was
+    case "UNREGISTERED": return !fresh ? {
+      ...plain, ...earlier, facts: facts(["Result then", "This seal had no pass"]), button: "Contact FlaconVault", leadsTo: "contact",
+    } : {
+      ...plain, freshFor: FRESH_S - age, state: "no_pass", title: "This seal has no pass",
       text: "The chip answers, but no bottle is recorded for it. Without a pass, the seal says nothing about the bottle.",
       button: "Contact FlaconVault", leadsTo: "contact",
     };

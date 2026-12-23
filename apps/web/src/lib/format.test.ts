@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Grade } from "@flaconvault/proof";
-import { PASSPORT_DISCRIMINATOR, addrUrl, decodePassportAccount, effectiveVerdict, explorerQuery, isTestPassport, liveCheckVerdict, passportHref, tapLanding, txUrl } from "./format";
+import { PASSPORT_DISCRIMINATOR, addrUrl, conditionCheckHref, decodePassportAccount, effectiveVerdict, explorerQuery, isTestPassport, liveCheckVerdict, passportHref, txUrl } from "./format";
 
 test("a VALID tap on a dead seal counts as not responding (contract C3)", () => {
   assert.equal(effectiveVerdict({ verdict: "VALID", sealDead: true }), "NO_RESPONSE");
@@ -10,13 +10,13 @@ test("a VALID tap on a dead seal counts as not responding (contract C3)", () => 
   assert.equal(effectiveVerdict({ verdict: "REPLAY", sealDead: true }), "REPLAY");
 });
 
-test("/t: a dead seal's VALID tap shows 'not responding' and offers no condition check (contract C3)", () => {
-  assert.deepEqual(tapLanding({ verdict: "VALID", sealDead: true }, "12", "tok"), { verdict: "NO_RESPONSE", conditionHref: null });
-  assert.deepEqual(tapLanding({ verdict: "REPLAY", sealDead: false }, "12", "tok"), { verdict: "REPLAY", conditionHref: null });
-  assert.deepEqual(tapLanding({ verdict: "UNREGISTERED", sealDead: null }, "12", "tok"), { verdict: "UNREGISTERED", conditionHref: null });
+test("only a genuine tap on a seal in use leads to a condition check (contract C3)", () => {
+  assert.equal(conditionCheckHref({ verdict: "VALID", sealDead: true }, "12", "tok"), null);
+  assert.equal(conditionCheckHref({ verdict: "REPLAY", sealDead: false }, "12", "tok"), null);
+  assert.equal(conditionCheckHref({ verdict: "UNREGISTERED", sealDead: null }, "12", "tok"), null);
   // a live seal: adopt this tap with its token, or start a fresh scan without one
-  assert.deepEqual(tapLanding({ verdict: "VALID", sealDead: false }, "12", "a b"), { verdict: "VALID", conditionHref: "/scan?adopt=12&k=a%20b" });
-  assert.deepEqual(tapLanding({ verdict: "VALID", sealDead: false }, "12", null), { verdict: "VALID", conditionHref: "/scan" });
+  assert.equal(conditionCheckHref({ verdict: "VALID", sealDead: false }, "12", "a b"), "/scan?adopt=12&k=a%20b");
+  assert.equal(conditionCheckHref({ verdict: "VALID", sealDead: false }, "12", null), "/scan");
 });
 
 test("passport links encode the serial", () => {
@@ -46,17 +46,18 @@ test("passport account decoding checks the discriminator", () => {
 
 test("the copy on Solana is compared with the scans we copied, not with all scans (contract C2)", () => {
   const chain = { grade: Grade.A, scanCount: 13, sealCount: 1, void: false, createdAt: 0 };
-  assert.equal(liveCheckVerdict(chain, { grade: Grade.A, onChainScanCount: 13 }).matches, true);
+  const same = liveCheckVerdict(chain, { grade: Grade.A, onChainScanCount: 13 });
+  assert.deepEqual([same.matches, same.text], [true, "The copy has the same grade and the same number of copied checks as our record."]);
   const off = liveCheckVerdict(chain, { grade: Grade.A, onChainScanCount: 12 });
   assert.equal(off.matches, false);
-  assert.match(off.text, /^The copy differs from our record: .*13 copied scans in the copy, 12 in our record\.$/);
+  assert.match(off.text, /^The copy differs from our record: .*13 copied checks in the copy, 12 in our record\.$/);
   // a void chain passport is VOID whatever its stored grade
   assert.equal(liveCheckVerdict({ ...chain, void: true }, { grade: Grade.VOID, onChainScanCount: 13 }).matches, true);
   assert.equal(liveCheckVerdict(chain, { grade: Grade.C, onChainScanCount: 13 }).matches, false);
   // an older verifier without the count: compare the grade only, and say so
   const g = liveCheckVerdict(chain, { grade: Grade.A });
   assert.equal(g.matches, true);
-  assert.equal(g.text, "The copy matches our record.");
+  assert.equal(g.text, "The copy has the same grade as our record.");
 });
 
 test("explorer links carry the cluster: none on mainnet, devnet by name, a local validator by its RPC", () => {

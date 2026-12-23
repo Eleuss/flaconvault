@@ -14,7 +14,11 @@ const APP = join(SRC, "app");
 const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => { const p = join(dir, f); return statSync(p).isDirectory() ? files(p) : [p]; });
 const source = (file: string) => readFileSync(file, "utf8");
 
-test("the switch is off unless it says exactly true", () => assert.equal(EXPERT_PAGES, false));
+test("the switch is off unless it says exactly true", () => {
+  assert.equal(EXPERT_PAGES, false);
+  // read on its source, because the value is fixed when the module loads: "false", "1" and "TRUE" must stay off
+  assert.match(source(join(SRC, "lib/config.ts")), /^export const EXPERT_PAGES = process\.env\.NEXT_PUBLIC_EXPERT_PAGES === "true";$/m);
+});
 
 test("the Solana Action endpoints answer 404 and ask nobody", async (t) => {
   const asked = t.mock.method(globalThis, "fetch", async () => new Response("{}"));

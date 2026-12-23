@@ -18,6 +18,7 @@ from fv.bodylimit import BodySizeLimit
 from fv.chain import Rpc, decode_registry, pda_registry
 from fv.config import Settings, settings_from_env
 from fv.db import Database, get_chain_state, replace_placeholder_shop
+from fv.ratelimit import forget_idle
 from fv.reconcile import reconcile_once
 from fv.seed import count_seed_rows, run_seed
 
@@ -63,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await asyncio.sleep(min(5, interval))
         last_probe: float | None = None
         while True:
+            forget_idle(app)                                                 # addresses the rate limits no longer need
             t = asyncio.get_running_loop().time()
             archiving = settings.program_id and arweave.enabled(settings)    # reconcile_once archives only with both
             if archiving and (last_probe is None or t - last_probe >= ARWEAVE_PROBE_S):

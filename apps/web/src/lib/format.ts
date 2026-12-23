@@ -51,14 +51,12 @@ export function indicatorText(kind: "heat" | "humidity" | "uv", code: number): {
 export const effectiveVerdict = (t: { verdict: string; sealDead?: boolean | null }): string => (t.verdict === "VALID" && t.sealDead ? "NO_RESPONSE" : t.verdict);
 
 /**
- * The /t result page for a tap the verifier consumed: the verdict it shows (effectiveVerdict, so a dead seal is "not
- * responding") and the "Check condition" link, offered only for a genuine tap on a live seal. With the adoption token
- * `k` the link adopts this very tap into a scan; without it a new scan starts.
+ * Where a result page's condition check starts; null unless the tap was genuine and the seal is in use. With the adoption
+ * token `k` the link adopts this very tap into a scan; without it a new scan starts.
  */
-export function tapLanding(t: { verdict: string; sealDead?: boolean | null }, tapId: string | null | undefined, k: string | null | undefined): { verdict: string; conditionHref: string | null } {
-  const verdict = effectiveVerdict(t);
-  if (verdict !== "VALID") return { verdict, conditionHref: null };
-  return { verdict, conditionHref: k && tapId ? `/scan?adopt=${encodeURIComponent(tapId)}&k=${encodeURIComponent(k)}` : "/scan" };
+export function conditionCheckHref(t: { verdict: string; sealDead?: boolean | null }, tapId: string | null | undefined, k: string | null | undefined): string | null {
+  if (effectiveVerdict(t) !== "VALID") return null;
+  return k && tapId ? `/scan?adopt=${encodeURIComponent(tapId)}&k=${encodeURIComponent(k)}` : "/scan";
 }
 
 export function verdictText(v: string, counter: number | null): { title: string; tone: "ok" | "warn" | "bad" | "none"; hint: string } {
@@ -99,12 +97,13 @@ export function decodePassportAccount(data: Uint8Array): ChainPassport | null {
  */
 export function liveCheckVerdict(chain: ChainPassport, server: { grade: number; onChainScanCount?: number | null }): { matches: boolean; text: string } {
   const chainGrade = chain.void ? Grade.VOID : chain.grade;
+  const counted = server.onChainScanCount != null;
   const diffs: string[] = [];
   if (chainGrade !== server.grade) diffs.push(`grade ${gradeLetter(chainGrade)} in the copy, ${gradeLetter(server.grade)} in our record`);
-  if (server.onChainScanCount != null && chain.scanCount !== server.onChainScanCount) {
-    diffs.push(`${chain.scanCount} copied ${chain.scanCount === 1 ? "scan" : "scans"} in the copy, ${server.onChainScanCount} in our record`);
+  if (counted && chain.scanCount !== server.onChainScanCount) {
+    diffs.push(`${chain.scanCount} copied ${chain.scanCount === 1 ? "check" : "checks"} in the copy, ${server.onChainScanCount} in our record`);
   }
   return diffs.length
     ? { matches: false, text: `The copy differs from our record: ${diffs.join("; ")}.` }
-    : { matches: true, text: "The copy matches our record." };
+    : { matches: true, text: `The copy has the same grade${counted ? " and the same number of copied checks" : ""} as our record.` };
 }

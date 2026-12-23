@@ -11,9 +11,11 @@ export interface HistoryLine { key: string; date: string; title: string; note: s
 
 /** Reports anybody can send without a tap: only the newest few are listed, so they can't bury the history. */
 export const MAX_REPORTS_SHOWN = 3;
-const REPORT = "A visitor reported that the seal doesn't answer. Not checked yet.";
+const REPORT = "A visitor reported that the seal doesn't answer";
 
 const read = (code: unknown): boolean => code === Indicator.INTACT || code === Indicator.TRIGGERED;
+/** The readings of the card that sits with the bottle; empty for a tap. */
+const cardOf = (e: PassportEvent) => (e.payload?.indicators ?? {}) as Record<string, unknown>;
 
 /** The words for one entry; null for one that doesn't belong in the history. */
 function titleOf(e: PassportEvent): string | null {
@@ -28,31 +30,42 @@ function titleOf(e: PassportEvent): string | null {
       if (p.purpose === "BIRTH" || tier === Tier.BIRTH) return "First check after sealing";
       if (p.purpose === "PRE_SHIP" || p.kind === "pre_ship") return "Seal checked before shipping";
       if (p.purpose === "RECEIPT" || p.kind === "receipt") return "Seal checked on arrival";
-      const card = (p.indicators ?? {}) as Record<string, unknown>;
-      if (!read(card.heat) && !read(card.humidity)) return "Seal checked";
+      const heat = read(cardOf(e).heat), humidity = read(cardOf(e).humidity);
+      if (!heat && !humidity) return "Seal checked";
       // a partner's name only from an entry the partner itself has signed; before that the entry merely claims it
-      if (e.status === "confirmed" && e.scanBy === "PARTNER") return `Condition checked by ${e.actorLabel ?? "a partner"}`;
-      return "Condition checked by a visitor";
+      const by = e.status === "confirmed" && e.scanBy === "PARTNER" ? e.actorLabel ?? "a partner" : "a visitor";
+      return `${heat && humidity ? "Heat and humidity" : heat ? "Heat" : "Humidity"} checked by ${by}`;
     }
     default: return null;
   }
 }
 
+/** What the card had recorded by then: a field that has turned stays turned, and a buyer has to see it. */
+function recorded(e: PassportEvent): string | null {
+  const card = cardOf(e);
+  const turned = [["heat", "above 40 °C"], ["humidity", "above 60 % humidity"], ["uv", "UV light"]].filter(([field]) => card[field] === Indicator.TRIGGERED).map(([, words]) => words);
+  return turned.length ? `Recorded: ${turned.join(", ")}` : null;
+}
+
 /** `payload.seed`: a made-up entry of the demo data. */
-const noteOf = (e: PassportEvent): string | null =>
-  e.payload?.seed === true ? "Example entry" : e.status === "pending" ? "Not confirmed yet" : null;
+function noteOf(e: PassportEvent, checks: PassportEvent[]): string | null {
+  if (e.type === EventType.SEAL_DEAD && e.status === "reported") return answeredSince(e, checks) ? "It has answered since" : "Not checked yet";
+  const notes = [e.payload?.seed === true ? "Example entry" : e.status === "pending" ? "Not confirmed yet" : null, e.type === EventType.SCAN ? recorded(e) : null];
+  return notes.filter(Boolean).join(". ") || null;
+}
 
 const times = (title: string, n: number): string => (n === 1 ? title : `${title} ${n === 2 ? "twice" : `${n} times`}`);
 
 export function passHistory(events: PassportEvent[]): { lines: HistoryLine[]; olderReports: number } {
   const newestFirst = [...events].sort((a, b) => b.ts - a.ts || b.id - a.id);
+  const checks = genuineChecks(events);
   const lines: Array<HistoryLine & { count: number }> = [];
   let reports = 0;
   for (const e of newestFirst) {
     const title = e.status === "failed" ? null : titleOf(e);
     if (!title) continue;
     if (title === REPORT && ++reports > MAX_REPORTS_SHOWN) continue;
-    const date = longDate(e.ts), note = noteOf(e);
+    const date = longDate(e.ts), note = noteOf(e, checks);
     const same = e.type === EventType.SCAN ? lines.find((l) => l.date === date && l.title === title && l.note === note) : undefined;
     if (same) same.count++;
     else lines.push({ key: String(e.id), date, title, note, count: 1 });
@@ -69,11 +82,14 @@ const genuineChecks = (events: PassportEvent[]) => events.filter((e) => e.type =
 export const lastChecked = (events: PassportEvent[]): number | null =>
   genuineChecks(events).reduce<number | null>((max, e) => (max == null || e.ts > max ? e.ts : max), null);
 
+/** Has the seal a report is about answered a tap after it? */
+const answeredSince = (report: PassportEvent, checks: PassportEvent[]): boolean =>
+  checks.some((c) => c.ts > report.ts && (!report.sealUidHash || !c.sealUidHash || c.sealUidHash === report.sealUidHash));
+
 /** A report that a seal doesn't answer, and that seal hasn't answered since. */
 export function hasOpenReport(events: PassportEvent[]): boolean {
   const checks = genuineChecks(events);
-  return events.some((r) => r.type === EventType.SEAL_DEAD && r.status === "reported"
-    && !checks.some((c) => c.ts > r.ts && (!r.sealUidHash || !c.sealUidHash || c.sealUidHash === r.sealUidHash)));
+  return events.some((r) => r.type === EventType.SEAL_DEAD && r.status === "reported" && !answeredSince(r, checks));
 }
 
 /** Who sealed the bottle: the name our own records hold for whoever attached the seal, never one that was sent to us. */

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventType, SealKind } from "@flaconvault/proof";
-import { FRESH_S, sealPlace, sealResult, type SealResult } from "./seal-result";
+import { FRESH_S, NOT_RECOGNISED, sealPlace, sealResult, type SealResult } from "./seal-result";
 import { OLD_RECORD, SERIAL, TAPPED_AT, daysLater, event, pass, tap } from "@/test/samples";
 
 const result = (o: Partial<Parameters<typeof sealResult>[0]> = {}): SealResult => {
@@ -29,6 +29,7 @@ test("a genuine seal, just tapped: the bottle, where the seal sits, the pass num
 });
 
 test("the same page opened later no longer says that the seal is genuine now", () => {
+  assert.equal(FRESH_S, 180, "three minutes: README.md and docs/deploy.md say so too");
   assert.equal(result({ nowS: TAPPED_AT + FRESH_S }).state, "genuine");
   const r = result({ nowS: TAPPED_AT + FRESH_S + 1 });
   assert.equal(r.state, "earlier");
@@ -63,6 +64,14 @@ test("a seal out of use says so and since when, also when its chip still answers
   }
 });
 
+test("of two seals out of use, each has its own date", () => {
+  const other = "0x" + "33".repeat(32);
+  const both = pass({ void: true, events: [event({ id: 40, type: EventType.SEAL_DEAD, ts: daysLater(-10) }), event({ id: 41, type: EventType.SEAL_DEAD, ts: daysLater(-1), sealUidHash: other })] });
+  const since = (uidHash: string) => fact(result({ tap: tap({ verdict: "NO_RESPONSE", record: null, uidHash }), pass: both }), "Out of use since");
+  assert.equal(since(tap().uidHash ?? ""), "13 December 2026");
+  assert.equal(since(other), "22 December 2026");
+});
+
 test("a repeated, a foreign and an unknown link never lead to a pass and never name a bottle", () => {
   const rows = [["REPLAY", "not_new", "This is not a new tap", "explanation"], ["INVALID", "not_recognised", "Seal not recognised", "explanation"], ["UNREGISTERED", "no_pass", "This seal has no pass", "contact"]] as const;
   for (const [verdict, state, title, leadsTo] of rows) {
@@ -70,15 +79,25 @@ test("a repeated, a foreign and an unknown link never lead to a pass and never n
     assert.deepEqual([r.state, r.title, r.leadsTo], [state, title, leadsTo]);
     assert.deepEqual(r.facts, [], verdict);
     assert.equal(r.saved, false);
-    assert.equal(r.freshFor, null);
+    assert.equal(r.freshFor, verdict === "UNREGISTERED" ? FRESH_S - 4 : null);
   }
+  assert.equal(sealResult({ tap: tap({ verdict: "INVALID" }), pass: null, nowS: TAPPED_AT }), NOT_RECOGNISED);
 });
 
-test("a pass that didn't load leaves a full result, only without the bottle's name", () => {
-  const r = result({ pass: null });
-  assert.equal(r.state, "genuine");
-  assert.deepEqual(r.facts, [{ label: "Attached", value: "Neck of the bottle" }, { label: "Pass number", value: SERIAL }]);
-  // blank fields leave no stray comma
+test("a seal without a pass may get one later: an old page says when it had none", () => {
+  const r = result({ tap: tap({ verdict: "UNREGISTERED", serial: null, record: null }), pass: null, nowS: TAPPED_AT + FRESH_S + 1 });
+  assert.deepEqual([r.state, r.title, r.leadsTo, r.freshFor], ["earlier", "Result from 23 December 2026, 14:02", "contact", null]);
+  assert.deepEqual(r.facts, [{ label: "Result then", value: "This seal had no pass" }]);
+});
+
+test("no green result while the pass is unknown: it may be closed", () => {
+  for (const nowS of [TAPPED_AT + 4, daysLater(3)]) assert.equal(sealResult({ tap: tap(), pass: null, nowS }), null);
+  // a seal out of use is out of use whatever its pass says; only the names are missing then
+  const dead = result({ tap: tap({ verdict: "NO_RESPONSE", record: null }), pass: null });
+  assert.deepEqual([dead.state, dead.facts], ["dead", [{ label: "Pass number", value: SERIAL }]]);
+});
+
+test("blank fields of a pass leave no stray comma", () => {
   assert.equal(fact(result({ pass: pass({ brand: " ", name: "No. 1" }) }), "Belongs on"), "No. 1");
 });
 

@@ -22,7 +22,7 @@ test("equal checks of one day are one line; another day or another kind of check
   assert.deepEqual(titles(many.slice(0, 2)), ["Seal checked twice"]);
   assert.deepEqual(titles([...many.slice(0, 2), event({ id: 30, ts: daysLater(-1) })]), ["Seal checked twice", "Seal checked"]);
   const card = event({ id: 31, ts: TAPPED_AT + 9, purpose: "CHECK", payload: { tier: 2, purpose: "CHECK", indicators: { heat: 0, humidity: 1 } } });
-  assert.deepEqual(titles([...many, card]), ["Condition checked by a visitor", "Seal checked 4 times"]);
+  assert.deepEqual(titles([...many, card]), ["Heat and humidity checked by a visitor", "Seal checked 4 times"]);
 });
 
 test("what a check was for", () => {
@@ -31,15 +31,29 @@ test("what a check was for", () => {
   assert.equal(scan({ tier: Tier.BIRTH }), "First check after sealing");
   assert.equal(scan({ purpose: "PRE_SHIP" }), "Seal checked before shipping");
   assert.equal(scan({ kind: "receipt" }), "Seal checked on arrival");
-  // a card nobody could read is no condition check
+  // a card nobody could read was not read
   assert.equal(scan({ tier: 2, indicators: { heat: 3, humidity: 2 } }), "Seal checked");
+});
+
+test("a card that has turned says so, and never reads like a good one", () => {
+  const line = (indicators: Record<string, number>, o = {}) => { const [l] = passHistory([event({ payload: { tier: 2, indicators }, ...o })]).lines; return [l.title, l.note]; };
+  const by = "Heat and humidity checked by a visitor";
+  assert.deepEqual(line({ heat: 0, humidity: 0, uv: 0 }), [by, null]);
+  assert.deepEqual(line({ heat: 1, humidity: 0, uv: 3 }), [by, "Recorded: above 40 °C"]);
+  assert.deepEqual(line({ heat: 1, humidity: 1, uv: 1 }), [by, "Recorded: above 40 °C, above 60 % humidity, UV light"]);
+  // a field nobody could read isn't named
+  assert.deepEqual(line({ heat: 2, humidity: 1 }, { status: "pending" }), ["Humidity checked by a visitor", "Not confirmed yet. Recorded: above 60 % humidity"]);
+  assert.deepEqual(line({ heat: 0, humidity: 3 }), ["Heat checked by a visitor", null]);
+  // two checks of one day with different readings stay two lines
+  const heat = (id: number, code: number) => event({ id, ts: TAPPED_AT + id, payload: { tier: 2, indicators: { heat: code, humidity: 0 } } });
+  assert.deepEqual(passHistory([heat(1, 0), heat(2, 1), heat(3, 1)]).lines.map((l) => [l.title, l.note]), [[`${by} twice`, "Recorded: above 40 °C"], [by, null]]);
 });
 
 test("a partner is named only once their own entry is confirmed; before that somebody merely claims it", () => {
   const byPartner = { scanBy: "PARTNER", actorLabel: "Atelier Nord", payload: { tier: 3, indicators: { heat: 0, humidity: 0 } } } as const;
-  assert.deepEqual(titles([event({ ...byPartner })]), ["Condition checked by Atelier Nord"]);
-  assert.deepEqual(titles([event({ ...byPartner, actorLabel: null })]), ["Condition checked by a partner"]);
-  assert.deepEqual(passHistory([event({ ...byPartner, status: "pending" })]).lines.map((l) => [l.title, l.note]), [["Condition checked by a visitor", "Not confirmed yet"]]);
+  assert.deepEqual(titles([event({ ...byPartner })]), ["Heat and humidity checked by Atelier Nord"]);
+  assert.deepEqual(titles([event({ ...byPartner, actorLabel: null })]), ["Heat and humidity checked by a partner"]);
+  assert.deepEqual(passHistory([event({ ...byPartner, status: "pending" })]).lines.map((l) => [l.title, l.note]), [["Heat and humidity checked by a visitor", "Not confirmed yet"]]);
 });
 
 test("attempts that failed and the orders of the wallet market are no part of the history", () => {
@@ -55,7 +69,7 @@ test("made-up entries of the demo data say so", () => {
 test("reports anybody can send stay reports, and they can't bury the history", () => {
   const reports = Array.from({ length: 10 }, (_, i) => event({ id: 100 + i, ts: daysLater(-i), type: EventType.SEAL_DEAD, status: "reported" }));
   const { lines, olderReports } = passHistory([sealed, ...reports]);
-  assert.equal(lines.filter((l) => /^A visitor reported that the seal doesn't answer\. Not checked yet\.$/.test(l.title)).length, MAX_REPORTS_SHOWN);
+  assert.equal(lines.filter((l) => l.title === "A visitor reported that the seal doesn't answer" && l.note === "Not checked yet").length, MAX_REPORTS_SHOWN);
   assert.equal(olderReports, 10 - MAX_REPORTS_SHOWN);
   assert.ok(lines.some((l) => l.title.startsWith("Seal attached")));
   assert.equal(passHistory([reports[0]]).olderReports, 0);
@@ -69,6 +83,15 @@ test("an open report: nothing has answered from that seal since", () => {
   assert.equal(hasOpenReport([report, event({ id: 61, ts: TAPPED_AT - 60 })]), true, "it answered before the report");
   assert.equal(hasOpenReport([report, event({ id: 61, ts: TAPPED_AT + 60, sealUidHash: "0x" + "33".repeat(32) })]), true, "the bottle's other seal answered");
   assert.equal(hasOpenReport([event({ id: 9 })]), false);
+});
+
+test("a report the seal has answered since says so, in the same cases", () => {
+  const report = event({ id: 60, type: EventType.SEAL_DEAD, status: "reported", ts: TAPPED_AT });
+  const note = (check: Parameters<typeof event>[0]) => passHistory([report, event({ id: 61, ...check })]).lines.find((l) => l.key === "60")?.note;
+  assert.equal(note({ ts: TAPPED_AT + 60 }), "It has answered since");
+  assert.equal(note({ ts: TAPPED_AT - 60 }), "Not checked yet");
+  assert.equal(note({ ts: TAPPED_AT + 60, sealUidHash: "0x" + "33".repeat(32) }), "Not checked yet");
+  assert.equal(note({ ts: TAPPED_AT + 60, status: "pending" }), "Not checked yet");
 });
 
 test("last checked: the newest confirmed check, null while there is none", () => {

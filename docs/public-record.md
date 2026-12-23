@@ -14,14 +14,16 @@ This section changes what the sections below say. Where they differ, this one wi
   `GET /api/verify/{eventId}/record`, `GET /api/tap/{tapId}` and `GET /t` as JSON.
 - **A phone never stays on the verifier.** Over the rate limit `GET /t` sends a browser to
   `{FV_WEB_URL}/t?error=busy` with the tap's own parameters (the tap is unused), after an unexpected error to
-  `{FV_WEB_URL}/t?error=failed`. A caller that asks for JSON still gets 429 or 500.
+  `{FV_WEB_URL}/t?error=failed`. A link with a seal's parameters but no readable chip number was made by no chip of ours:
+  it goes to `{FV_WEB_URL}/t?error=not_recognised`, which warns the visitor. A caller that asks for JSON still gets 429, 500
+  or the INVALID result.
 - **The words of §10.2 are the P1 wording.** The pages for everybody have new ones, and no chain in them:
   `apps/web/src/lib/seal-texts.ts`, `seal-result.ts`, `pass-history.ts` and `public-record.ts`. The strings about the
   wallet flow still hold on the pages for partners.
 - **§10.3 is replaced for the pages for everybody:** `/t` shows no status of a copy and asks for nothing again after the
-  result. `/p/<serial>` names a copy only under "How this record is kept", and only where there is one. `/scan` gets its
-  answer with the save and doesn't poll. `/scan`, `/certify`, `/market`, `/wallet` and the Solana Action answer only with
-  `NEXT_PUBLIC_EXPERT_PAGES=true`. TapGate works as described, plus the two `error` answers above.
+  result. `/scan` gets its answer with the save and doesn't poll. `/scan`, `/certify`, `/market`, `/wallet` and the Solana
+  Action answer only with `NEXT_PUBLIC_EXPERT_PAGES=true`, and only then `/p/<serial>` names a copy, under "How this
+  record is kept" and only where there is one. TapGate works as described, plus the `error` answers above.
 
 What P1 brought on chain (the programs, FVSCAN2, HolderConfig, Holdings, the relayer) stays as described here and on
 devnet. The message format is untouched.

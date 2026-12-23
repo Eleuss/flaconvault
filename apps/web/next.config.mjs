@@ -8,9 +8,9 @@ export const workspaceRoot = path.resolve(path.dirname(fileURLToPath(import.meta
  * Security headers. Enforced: no framing anywhere (X-Frame-Options + CSP frame-ancestors), nosniff, a referrer policy
  * and camera only for this origin. The full Content-Security-Policy runs in report-only mode first: it lists what the
  * app really loads, so violations show up in the browser console before it is enforced. The seal check and the pass
- * pages need this site, the verifier and (to compare a copy) the Solana RPC. What the expert pages add (wallet
- * adapters, WalletConnect relay, the Irys/Arweave gateway, the OpenCV worker with WebAssembly) is listed only while
- * NEXT_PUBLIC_EXPERT_PAGES is on; the calibration page of the simulator needs the worker as well.
+ * pages need this site and the verifier. What the expert pages add (the Solana RPC, wallet adapters, WalletConnect
+ * relay, the Irys/Arweave gateway, the OpenCV worker with WebAssembly) is listed only while NEXT_PUBLIC_EXPERT_PAGES
+ * is on; the calibration page of the simulator needs the worker as well.
  */
 const originOf = (u) => {
   try { return new URL(u).origin; } catch { return null; }
@@ -46,7 +46,7 @@ export function contentSecurityPolicy(env = process.env) {
     `img-src ${list("'self'", "data:", vision && "blob:", arweave, walletConnect.filter((x) => x.startsWith("https:")), expert && "https://explorer-api.walletconnect.com")}`,
     `media-src ${list("'self'", vision && "blob:")}`,
     // ws://localhost:* — the Android Mobile Wallet Adapter talks to the wallet app over a local websocket
-    `connect-src ${list("'self'", verify, originOf(rpc), wsOriginOf(rpc), expert && ["https://api.devnet.solana.com", "wss://api.devnet.solana.com"], walletConnect, arweave, (expert || dev) && ["ws://localhost:*", "ws://127.0.0.1:*"], dev && "http://localhost:*")}`,
+    `connect-src ${list("'self'", verify, expert && [originOf(rpc), wsOriginOf(rpc), "https://api.devnet.solana.com", "wss://api.devnet.solana.com"], walletConnect, arweave, (expert || dev) && ["ws://localhost:*", "ws://127.0.0.1:*"], dev && "http://localhost:*")}`,
     `frame-src ${list("'self'", expert && ["https://verify.walletconnect.com", "https://verify.walletconnect.org", "https://secure.walletconnect.com", "https://secure.walletconnect.org", "https://*.reown.com"])}`,
     `object-src 'none'`,
     `base-uri 'self'`,

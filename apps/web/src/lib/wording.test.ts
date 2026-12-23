@@ -22,17 +22,35 @@ const PAGES = ["app/t/page.tsx", "app/page.tsx", "app/p/[serial]/page.tsx", "app
 /** A page without its comments: what is left is code and the words it shows. */
 const page = (file: string) => readFileSync(resolve(__dirname, "..", file), "utf8").replace(/\/\*[\s\S]*?\*\/|\{\/\*[\s\S]*?\*\/\}|(?<!:)\/\/.*$/gm, "");
 
+/** Words that belong to a chain, and words that promise more than a seal can show. */
+const CHAIN = /blockchain|solana|on[- ]chain|wallet|\bNFTs?\b|\btokens?\b|crypto|anchored/i;
+const PROMISE = /authentic|guarantee|escrow|insur|trustless|tamper-?proof|counterfeit-?proof|100 ?%|\bproves?\b/i;
+/** Drawn only with NEXT_PUBLIC_EXPERT_PAGES (app/seal-pages.test.ts and app/expert-pass.test.ts look at that). */
+const EXPERT_PARTS = ["components/privacy-expert.tsx", "components/chain-copy.tsx"];
+/** Public pages name a chain in one place: where the privacy page says that the copies of the test phase can't be deleted. */
+const COPIES_MADE = /<PrivacySection title="Checks from our test phase">[\s\S]*?<\/PrivacySection>/;
+
 /** The words written straight into a page's markup: between two tags, with nothing in them that only code has. */
 const markup = (file: string) => [...page(file).replace(/&\w+;/g, "'").matchAll(/>([^<>{}=;()]*[A-Za-z][^<>{}=;()]*)(?=[<{])/g)].map((m) => m[1].trim());
 
 test("the sentences after a tap need no chain word", () => {
   assert.ok(SAID.length > 60, `found ${SAID.length}`);
-  for (const s of [...SAID, ...strings(Object.values(saving)).filter((x) => x !== saving.ADVANCED)]) assert.doesNotMatch(s, /blockchain|solana|on[- ]chain|wallet|\bNFTs?\b|\btokens?\b|crypto|anchored/i, s);
+  for (const s of [...SAID, ...strings(Object.values(saving)).filter((x) => x !== saving.ADVANCED)]) assert.doesNotMatch(s, CHAIN, s);
+});
+
+test("no public page names a chain or promises too much: header, footer, titles and the pages' own sentences", () => {
+  assert.match(page("app/privacy/page.tsx"), COPIES_MADE);
+  for (const f of PAGES.filter((f) => !EXPERT_PARTS.includes(f))) {
+    const words = page(f).replace(COPIES_MADE, "");
+    assert.doesNotMatch(words, CHAIN, f);
+    // the only "genuine" outside a comment is the verdict itself
+    assert.doesNotMatch(words, PROMISE, f);
+  }
 });
 
 test("nothing promises more than a seal can show", () => {
   for (const s of SAID) {
-    assert.doesNotMatch(s, /authentic|guarantee|escrow|insur|trustless|tamper-?proof|counterfeit-?proof|100 ?%|\bproves?\b/i, s);
+    assert.doesNotMatch(s, PROMISE, s);
     // "genuine" is a word about the seal, and only about the seal
     if (/genuine/i.test(s)) assert.equal(s, "Seal genuine");
   }

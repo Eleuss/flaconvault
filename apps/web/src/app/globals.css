@@ -10,7 +10,6 @@
   --ink: #141414;
   --muted: #4a4a46;
   --line: #e2ddd3;
-  --field: #8f887b; /* outline of a form field, 3:1 on cream */
   --sage: #4e6346; /* main buttons, white label */
   --sage-hover: #475940;
   --link: #566e4e;
@@ -38,7 +37,6 @@ h1, h2, h3, p, li, dt, dd, summary { text-wrap: balance; }
 .container-narrow { @apply mx-auto w-full max-w-[32rem] px-4; }
 .headline { font-weight: 500; letter-spacing: -0.03em; }
 .eyebrow { @apply text-sm text-muted; }
-.hairline { @apply border-t border-line; }
 .tabular { font-variant-numeric: tabular-nums; }
 .btn { @apply inline-flex h-11 items-center justify-center gap-2 rounded-full bg-sage px-5 text-base font-medium text-white transition-colors hover:bg-sage-hover disabled:pointer-events-none disabled:opacity-40; }
 /* The second button: a grey fill without an outline. */

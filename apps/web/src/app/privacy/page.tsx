@@ -61,8 +61,8 @@ export default function PrivacyPage() {
             service running and to stop abuse, and the two companies delete them after their usual period.
           </p>
           <p>
-            To hold back floods of requests, our service also keeps IP addresses in its memory for a short time. It doesn&apos;t write
-            them to its database.
+            To hold back floods of requests, our service also keeps IP addresses in its memory for a few minutes. It doesn&apos;t
+            write them to its database.
           </p>
           {!EXPERT_PAGES && <p>In your browser we store nothing.</p>}
         </PrivacySection>
@@ -70,9 +70,11 @@ export default function PrivacyPage() {
         <PrivacySection title="Your rights">
           <p>
             You can ask what we hold about you and ask us to correct or delete it: <a href={CONTACT_URL} className="link">contact FlaconVault</a>.
-            A seal check has nothing in it that names you, so tell us the pass number and the time if you mean a particular one. Who
-            is responsible, and your right to complain to a data protection authority, is on{" "}
-            <a href={`${HOME_URL}/privacy`} className="link">our main privacy page</a>.
+            A seal check has nothing in it that names you, so tell us the pass number and the time if you mean a particular one.
+          </p>
+          <p>
+            <a href={`${HOME_URL}/privacy`} className="link">Our main privacy page</a> explains your right to complain to a data protection
+            authority. Before the store opens, it will also name the company that is responsible for your data.
           </p>
         </PrivacySection>
 

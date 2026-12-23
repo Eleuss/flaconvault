@@ -19,8 +19,8 @@ The seal check and the pass pages read from the verification server alone (`NEXT
 ## Two kinds of pages
 
 **For everybody:** `/t` (what a seal's link opens), `/p/[serial]` (the bottle's pass), `/`, `/privacy`. They look and
-speak like the marketplace, name no chain and load no wallet code (`src/app/expert-switch.test.ts` checks the imports,
-`src/lib/wording.test.ts` the words).
+speak like the marketplace and load no wallet code (`src/app/expert-switch.test.ts` checks the imports). They name a chain
+in one place: `/privacy` says that the copies from the test phase can't be deleted (`src/lib/wording.test.ts`).
 
 **For partners and people with their own wallet:** everything under `src/app/(expert)` and the Solana Action endpoints.
 They answer "not found" unless `NEXT_PUBLIC_EXPERT_PAGES=true`, and no public page links to them otherwise. These pages
@@ -34,14 +34,17 @@ use Solana: `NEXT_PUBLIC_SOLANA_RPC`, `NEXT_PUBLIC_PROGRAM_ID`, `NEXT_PUBLIC_ESC
    tap again.
 2. Otherwise the phone goes to the verifier's `/t`, which checks the tap, saves it in the bottle's history and sends the
    phone back to `/t?tap=<id>&k=<token>`. Refused for too many requests it comes back as `/t?error=busy` with the tap's
-   parameters (still unused), after an unexpected error as `/t?error=failed`.
+   parameters (still unused), after an unexpected error as `/t?error=failed`, and with a link that no chip of ours made as
+   `/t?error=not_recognised`, which warns the visitor.
 3. `src/lib/seal-result.ts` turns the stored tap and the pass into the page: every state, its words and its one button.
    "Seal genuine" is said for 3 minutes. After that, also on a page left open, it says when the check was. A repeated or
-   unknown link never leads to a pass. A pass that is closed never gets the green result.
+   unknown link never leads to a pass. A pass that is closed never gets the green result, so there is no result while the
+   pass can't be loaded: the page offers to load it again.
 
 The tap is saved in FlaconVault's own database at that moment, and nothing waits for a network. `record` in the
-verifier's answer names the entry (`src/lib/public-record.ts`). A copy on Solana exists only for passes that somebody
-has switched to it (`passports.chain_copy` on the verifier); no text and no step here depends on it.
+verifier's answer names the entry (`src/lib/public-record.ts`). New checks are copied to Solana only for passes that
+somebody has switched to it (`passports.chain_copy` on the verifier, 0 for every pass). Passes made so far have an older
+copy; their page names it only with the expert pages on.
 
 The words live in `src/lib/seal-texts.ts` and `src/lib/seal-result.ts`, the lines of the history in
 `src/lib/pass-history.ts`.
@@ -52,7 +55,7 @@ The words live in `src/lib/seal-texts.ts` and `src/lib/seal-result.ts`, the line
 |---|---|
 | `/` | how to tap, for somebody who has no tap |
 | `/t` | the seal check, see above |
-| `/p/[serial]` | the bottle's pass: who sealed it and when, batch code, when its seal was last checked, its history. A pass with a copy on Solana can be compared with it under "How this record is kept" |
+| `/p/[serial]` | the bottle's pass: who sealed it and when, batch code, when its seal was last checked, its history. With the expert pages on, a pass can be compared with its copy on Solana under "How this record is kept" |
 | `/privacy` | what is stored where; the part about wallets and archives only with the expert pages on |
 | `/dev` | simulator console (only with `NEXT_PUBLIC_DEV_SIMULATOR=true`; `/dev?demo=1` / `?demo=0` switches demo mode for this browser; Reset + Seed asks for the verifier's `FV_ADMIN_TOKEN`, keeps it in page memory only, and is refused while the verifier has none set) |
 | `/dev/vision` | the card-reader lab (with the simulator or the expert pages on) |

@@ -250,6 +250,16 @@ def test_the_busy_page_gets_the_parameters_as_they_were_and_no_others(client, mo
         assert page == "http://web.test/t" and query == {"error": "busy", **params}
 
 
+def test_a_link_no_seal_of_ours_made_leads_to_the_warning(client):
+    """Parameters in the form of a seal's link that no chip of ours worked out. Without any, nobody tapped: how to tap."""
+    for params in ({"picc_data": "AB" * 16, "cmac": "00" * 8}, {"picc_data": "zz", "cmac": "00", "enc": "00"},
+                   {"uid": "zz", "ctr": "1", "cmac": "2"}, {"cmac": "00" * 8}):
+        assert web_page(client.get("/t", params=params, headers=PHONE, follow_redirects=False)) == (
+            "http://web.test/t", {"error": "not_recognised"}), params
+        assert client.get("/t", params=params, headers=JSON).json()["tapId"] is None
+    assert client.get("/t", headers=PHONE, follow_redirects=False).headers["location"] == "http://web.test/t"
+
+
 @pytest.mark.parametrize("broken", ["database", "in_the_middle"])
 def test_a_phone_is_sent_on_when_its_tap_cannot_be_handled(client, monkeypatch, caplog, broken):
     c, params = client, tap_params(client, tag(client))
@@ -301,6 +311,25 @@ def test_the_clean_up_loop_runs_without_a_program_id(settings, monkeypatch, capl
     assert not photo.exists()
     assert app.state.rpc.calls == [] and app.state.relay_rpc.calls == [] and probes == []
     assert any("only the clean-up of photos" in r.getMessage() for r in caplog.records)
+
+
+def test_the_loop_forgets_the_addresses_the_rate_limits_no_longer_need(settings, monkeypatch):
+    monkeypatch.setenv("FV_RATE_LIMIT_PER_MIN", "1")
+    settings.reconcile_interval_s = 0.02
+    app = create_app(settings)
+    app.state.rpc, app.state.relay_rpc = FakeRpc(), FakeRelayRpc()
+    with TestClient(app, client=("203.0.113.7", 1)) as c:
+        c.get("/t", headers=PHONE, follow_redirects=False)
+        clients = app.state.rate_limiters["default"]._buckets
+        assert list(clients) == ["203.0.113.7"]
+        time.sleep(0.2)                                                        # some cycles later: it still has to wait
+        assert list(clients) == ["203.0.113.7"]
+        clients["203.0.113.7"].at -= 61                                        # a minute later
+        for _ in range(250):
+            if not clients:
+                break
+            time.sleep(0.02)
+        assert not clients
 
 
 def test_an_interval_of_zero_keeps_the_clean_up_off(settings, caplog):

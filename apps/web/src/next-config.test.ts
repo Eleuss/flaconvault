@@ -20,9 +20,9 @@ test("enforced headers (A7)", async () => {
   assert.equal(rules[0].source, "/:path*");
 });
 
-test("report-only CSP: the seal check and the pass need this site, the verifier and the RPC of the comparison, nothing else", () => {
+test("report-only CSP: the seal check and the pass need this site and the verifier, nothing else", () => {
   const dir = directive(env);
-  assert.equal(dir("connect-src"), "connect-src 'self' https://verify.flaconvault.com https://rpc.example.org wss://rpc.example.org");
+  assert.equal(dir("connect-src"), "connect-src 'self' https://verify.flaconvault.com");
   assert.equal(dir("script-src"), "script-src 'self' 'unsafe-inline'");
   assert.equal(dir("img-src"), "img-src 'self' data:");
   assert.equal(dir("frame-src"), "frame-src 'self'");
@@ -30,7 +30,7 @@ test("report-only CSP: the seal check and the pass need this site, the verifier 
   // `next dev` evaluates its modules; the simulator's calibration page runs the card reader
   assert.match(directive({ ...env, NODE_ENV: "development" })("script-src"), /'unsafe-eval'/);
   assert.match(directive({ ...env, NEXT_PUBLIC_DEV_SIMULATOR: "true" })("script-src"), /'wasm-unsafe-eval'/);
-  for (const v of ["", "1", "TRUE", "false"]) assert.doesNotMatch(contentSecurityPolicy({ ...env, NEXT_PUBLIC_EXPERT_PAGES: v }), /walletconnect|irys|unsafe-eval/, v);
+  for (const v of ["", "1", "TRUE", "false"]) assert.doesNotMatch(contentSecurityPolicy({ ...env, NEXT_PUBLIC_EXPERT_PAGES: v }), /walletconnect|irys|solana|rpc\.example|unsafe-eval/, v);
 });
 
 test("report-only CSP with the expert pages on lists what wallets, the archive and the card reader load", () => {

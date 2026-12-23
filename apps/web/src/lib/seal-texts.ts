@@ -34,10 +34,13 @@ export const PASS_NOT_FOUND: Message = { state: "not_found", title: "No pass at 
 export const PAGE_NOT_LOADED: Message = { state: "not_loaded", title: "This page didn't load", text: "This says nothing about the bottle. Try again in a moment.", button: "Load the page again" };
 export const PAGE_NOT_FOUND: Message = { state: "not_found", title: "This page doesn't exist", text: "Check the address, or hold your phone to the seal. The link that appears opens the right page." };
 
-/** Where to hold the phone. iPhones before the XS read a tag only through the Control Centre. */
+/**
+ * Where to hold the phone. iPhones before the XS read a tag only through the Control Centre. The first batch of stickers
+ * opens nothing on a Google Pixel 6 (docs/hardware-day.md): a phone that stays silent must not count against a bottle.
+ */
 export const HOW_TO_TAP: readonly Fact[] = [
   { label: "iPhone XS or newer", value: "Hold the top edge close to the seal." },
-  { label: "Android", value: "Switch on NFC, then hold the back of the phone to the seal." },
+  { label: "Android", value: "Switch on NFC, then hold the back of the phone to the seal. Some Android phones don't open our first seals. That says nothing about the bottle." },
 ];
 
 /** Under a fresh result: the tap is now part of the bottle's public history. */

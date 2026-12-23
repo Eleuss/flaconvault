@@ -1,4 +1,5 @@
 /** The pages a visitor sees after a tap, drawn the way the server draws them, with the switch for the expert pages off. */
+import "@/test/program-id";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -7,7 +8,8 @@ import { createElement, type ReactNode } from "react";
 import { EventType } from "@flaconvault/proof";
 import type { Passport } from "@/lib/api";
 import { LoadAgain } from "@/components/result-page";
-import { TapGate } from "@/components/tap-gate";
+import { FreshUntil } from "@/components/fresh-until";
+import { GatePage, TapGate } from "@/components/tap-gate";
 import { CONTACT_URL, SEAL_EXPLAINED_URL } from "@/lib/links";
 import { BUSY, DOWN, NOT_LOADED, PASS_NOT_LOADED, SAVED_TODAY } from "@/lib/seal-texts";
 import { OLD_RECORD, SERIAL, TAPPED_AT, daysLater, event, pass, tap } from "@/test/samples";
@@ -29,13 +31,20 @@ const at = (ts: number) => ({ apis: ["Date" as const], now: ts * 1000 });
 test("a fresh genuine tap: seal genuine, what it is on, the pass as the one button, and that it was saved", async (t) => {
   t.mock.timers.enable(at(TAPPED_AT + 3));
   verifier(t, { "/api/tap/31": tap(), [PASS_PATH]: pass() });
-  const { text, links } = draw(await sealCheck({ tap: "31", k: "tok" }));
+  const page = await sealCheck({ tap: "31", k: "tok" });
+  const { text, links } = draw(page);
   assert.match(text, /^Seal genuine If you have just held your phone to this seal, it is one of ours\. That doesn't show what is in the bottle or whether it has been opened\./);
   assert.match(text, /Belongs on Tom Ford, Rose d'Amalfi 100 ml Attached Neck of the bottle, 6 October 2026 Pass number SN-2026-000006/);
   assert.ok(text.includes(SAVED_TODAY));
   assert.match(text, /How this was checked .*Reading number 18\./);
   assert.deepEqual(links, { "See the bottle's pass": `/p/${SERIAL}`, "What is stored": "/privacy" }, "no way to the pages that are switched off");
   assert.doesNotMatch(text, CHAIN);
+  // the page changes by itself after three minutes, and it writes nothing into the browser
+  const [remembered, shown] = asElement(page).props.children as ReactNode[];
+  assert.equal(remembered, false);
+  assert.equal(asElement(shown).type, FreshUntil);
+  assert.equal(asElement(shown).props.seconds, 177);
+  assert.match(draw(asElement(shown).props.later as ReactNode).text, /^Result from 23 December 2026, 14:02 .*Result then Seal genuine/);
 });
 
 test("the older service's answer works too: during a release both versions meet", async (t) => {
@@ -64,6 +73,7 @@ test("a result opened days later says when the check was", async (t) => {
 });
 
 test("a repeated or foreign link: no pass is looked up, no bottle named, no way to a pass", async (t) => {
+  t.mock.timers.enable(at(TAPPED_AT + 3));
   for (const [verdict, title, link] of [
     ["REPLAY", "This is not a new tap", { "How the seal works": SEAL_EXPLAINED_URL }],
     ["INVALID", "Seal not recognised", { "How the seal works": SEAL_EXPLAINED_URL }],
@@ -76,6 +86,26 @@ test("a repeated or foreign link: no pass is looked up, no bottle named, no way 
     assert.deepEqual(asked, ["/api/tap/31"], `${verdict}: only the tap itself`);
     assert.doesNotMatch(text, /Tom Ford|SN-2026|04AABB/, "neither the bottle nor the chip's number");
     assert.doesNotMatch(text, CHAIN);
+    t.mock.restoreAll();
+  }
+});
+
+test("a link that no chip of ours made: the warning, although nothing is stored that could be shown", async (t) => {
+  const asked = verifier(t, {});
+  const { text, links } = draw(await sealCheck({ error: "not_recognised", picc_data: "AA", uid: "1234567" }));
+  assert.match(text, /^Seal not recognised We can't match this link to a FlaconVault seal\. .*If this page comes back, don't rely on the seal\./);
+  assert.deepEqual(links, { "How the seal works": SEAL_EXPLAINED_URL });
+  assert.doesNotMatch(text, /1234567|null|undefined/);
+  assert.deepEqual(asked, []);
+});
+
+test("a closed pass that doesn't load must not look like an open one: no verdict, and the same result again", async (t) => {
+  t.mock.timers.enable(at(TAPPED_AT + 3));
+  for (const missing of [{ [PASS_PATH]: null }, {}]) {
+    verifier(t, { "/api/tap/31": tap(), ...missing });
+    const page = asElement(await sealCheck({ tap: "31", k: "tok" }));
+    assert.equal(page.type, LoadAgain);
+    assert.deepEqual([page.props.message, page.props.href], [NOT_LOADED, "/t?tap=31&k=tok"]);
     t.mock.restoreAll();
   }
 });
@@ -132,13 +162,20 @@ test("a parameter given twice counts once", async (t) => {
   const gate = asElement(await sealCheck({ uid: ["04a1", "x"], ctr: "00002a", cmac: "0011" }));
   assert.equal(gate.type, TapGate);
   assert.deepEqual(gate.props.params, { uid: "04a1", ctr: "00002a", cmac: "0011" });
+  const encrypted = asElement(await sealCheck({ picc_data: "AA", cmac: "BB" }));
+  assert.deepEqual([gate.props.handOver, encrypted.props.handOver], [false, false], "no condition check can take the tap: that page is switched off");
 });
 
 test("while the seal is checked, and when the service is down before the check", () => {
   // the first paint, as the server sends it
   const { text } = draw(createElement(TapGate, { params: { uid: "04a1", ctr: "00002a", cmac: "0011" }, handOver: false }));
   assert.match(text, /^Checking the seal This takes a few seconds\./);
-  assert.match(DOWN.text, /Your tap hasn't been used yet, so you can try again from this page\./);
+  const down = draw(createElement(GatePage, { state: "down" }));
+  assert.ok(down.text.startsWith(`${DOWN.title} This says nothing about the bottle. Your tap hasn't been used yet, so you can try again from this page.`), down.text);
+  assert.ok(down.text.endsWith("Check the seal again") && down.html.includes('role="alert"'));
+  // which of the two follows is decided in the browser, so that is read on the source: only an answer lets the tap go on
+  assert.match(readFileSync(resolve(__dirname, "../components/tap-gate.tsx"), "utf8"),
+    /verifierReady\(PUBLIC_VERIFY_URL\)\.then\(\(ok\) => \{\s*if \(!alive\) return;\s*if \(ok\) window\.location\.replace\(action\.url\);\s*else setState\("down"\);\s*\}\);/);
 });
 
 // ---- the pass ----------------------------------------------------------------------------------------------------
@@ -153,6 +190,14 @@ test("the pass: who sealed the bottle, when, what happened since; no chain, no o
   assert.deepEqual(links, {});
   assert.doesNotMatch(text, CHAIN);
   assert.doesNotMatch(text, /example/i);
+});
+
+test("a pass that has a copy on Solana doesn't mention it here: that belongs to the expert pages", async (t) => {
+  verifier(t, { [PASS_PATH]: pass({ asset: "11111111111111111111111111111111" }) });
+  const { text, html } = draw(await passPage());
+  assert.match(text, /How this record is kept FlaconVault keeps this record\. The seal is checked with a key only we hold, so nobody else can repeat that step\. Anyone can read this page\./);
+  assert.doesNotMatch(html, CHAIN);
+  assert.doesNotMatch(html, /Compare/);
 });
 
 test("the pass never shows green: this page has checked no seal", async (t) => {
@@ -211,7 +256,8 @@ test("privacy: what a tap stores, and that the copies from the test phase can't 
   assert.match(text, /We no longer make these copies\. Nobody can delete the ones made before, and neither can we\./);
   assert.match(text, /The country can be worked out from the copy\./);
   assert.match(text, /In your browser we store nothing\./);
-  assert.equal(links["our main privacy page"], "https://flaconvault.com/privacy");
+  assert.equal(links["Our main privacy page"], "https://flaconvault.com/privacy");
+  assert.match(text, /Before the store opens, it will also name the company that is responsible for your data\./);
   assert.equal(links["contact FlaconVault"], CONTACT_URL);
   // the expert part is about pages that are switched off here
   assert.doesNotMatch(text, /Arweave through the Irys network|WalletConnect|fv\./);
@@ -224,5 +270,9 @@ test("privacy says only what the service's code does (drift guard over apps/veri
   assert.match(fv("db.py"), /DELETE FROM taps WHERE verdict='INVALID' AND ts<\?/);
   // "We no longer make these copies": a scan is copied only for a pass that somebody has switched to it
   assert.match(fv("schema.sql"), /chain_copy\s+INTEGER NOT NULL DEFAULT 0/);
-  assert.match(fv("relayer.py"), /chain_copy/);
+  assert.match(fv("relayer.py"), /return bool\(p\) and bool\(p\["chain_copy"\]\) and /);
+  // every cycle of the loop forgets the addresses that nothing is held back for any more
+  assert.match(draw(PrivacyPage()).text, /keeps IP addresses in its memory for a few minutes\. It doesn't write them to its database\./);
+  assert.match(fv("main.py"), /while True:\s*forget_idle\(app\)/);
+  assert.match(fv("config.py"), /reconcile_interval_s: int = 60\b/);
 });

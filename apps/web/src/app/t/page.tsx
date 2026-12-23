@@ -63,7 +63,7 @@ export default async function SealCheckPage({ searchParams }: { searchParams: Pr
   const result = sealResult({ tap: t, pass, nowS: Math.floor(Date.now() / 1000) });
   if (!result) return <LoadAgain message={NOT_LOADED} href={retry} />;
 
-  const show = (r: SealResult) => <Result tap={t} result={r} conditionHref={EXPERT_PAGES && !pass?.void ? conditionCheckHref(t, tap, k) : null} />;
+  const show = (r: SealResult) => <Result tap={t} result={r} conditionHref={EXPERT_PAGES ? conditionCheckHref(t, tap, k) : null} />;
   const later = result.freshFor == null ? null : sealResult({ tap: t, pass, nowS: t.ts + FRESH_S + 1 });
   return (
     <>

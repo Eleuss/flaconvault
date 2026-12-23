@@ -94,6 +94,21 @@ test("a report the seal has answered since says so, in the same cases", () => {
   assert.equal(note({ ts: TAPPED_AT + 60, status: "pending" }), "Not checked yet");
 });
 
+test("a report about a seal we have taken out of use is settled, whichever came first", () => {
+  const seal = "0x" + "11".repeat(32), other = "0x" + "33".repeat(32);
+  const report = event({ id: 60, type: EventType.SEAL_DEAD, status: "reported", ts: TAPPED_AT, sealUidHash: seal });
+  const taken = (ts: number, o = {}) => event({ id: 61, type: EventType.SEAL_DEAD, ts, sealUidHash: seal, ...o });
+  const note = (events: Parameters<typeof passHistory>[0]) => passHistory(events).lines.find((l) => l.key === "60")?.note;
+  for (const ts of [TAPPED_AT + 60, TAPPED_AT - 60]) {
+    assert.equal(hasOpenReport([report, taken(ts)]), false);
+    assert.equal(note([report, taken(ts)]), null);
+  }
+  for (const still of [taken(TAPPED_AT + 60, { sealUidHash: other }), taken(TAPPED_AT + 60, { status: "pending" })]) {
+    assert.equal(hasOpenReport([report, still]), true);
+    assert.equal(note([report, still]), "Not checked yet");
+  }
+});
+
 test("last checked: the newest confirmed check, null while there is none", () => {
   assert.equal(lastChecked([created, sealed]), null);
   assert.equal(lastChecked([event({ ts: 10 }), event({ ts: 30 }), event({ ts: 20 }), event({ ts: 90, status: "pending" })]), 30);

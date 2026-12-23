@@ -48,8 +48,8 @@ function recorded(e: PassportEvent): string | null {
 }
 
 /** `payload.seed`: a made-up entry of the demo data. */
-function noteOf(e: PassportEvent, checks: PassportEvent[]): string | null {
-  if (e.type === EventType.SEAL_DEAD && e.status === "reported") return answeredSince(e, checks) ? "It has answered since" : "Not checked yet";
+function noteOf(e: PassportEvent, events: PassportEvent[]): string | null {
+  if (isReport(e)) return { open: "Not checked yet", answered: "It has answered since", "out of use": null }[afterReport(e, events)];
   const notes = [e.payload?.seed === true ? "Example entry" : e.status === "pending" ? "Not confirmed yet" : null, e.type === EventType.SCAN ? recorded(e) : null];
   return notes.filter(Boolean).join(". ") || null;
 }
@@ -58,14 +58,13 @@ const times = (title: string, n: number): string => (n === 1 ? title : `${title}
 
 export function passHistory(events: PassportEvent[]): { lines: HistoryLine[]; olderReports: number } {
   const newestFirst = [...events].sort((a, b) => b.ts - a.ts || b.id - a.id);
-  const checks = genuineChecks(events);
   const lines: Array<HistoryLine & { count: number }> = [];
   let reports = 0;
   for (const e of newestFirst) {
     const title = e.status === "failed" ? null : titleOf(e);
     if (!title) continue;
     if (title === REPORT && ++reports > MAX_REPORTS_SHOWN) continue;
-    const date = longDate(e.ts), note = noteOf(e, checks);
+    const date = longDate(e.ts), note = noteOf(e, events);
     const same = e.type === EventType.SCAN ? lines.find((l) => l.date === date && l.title === title && l.note === note) : undefined;
     if (same) same.count++;
     else lines.push({ key: String(e.id), date, title, note, count: 1 });
@@ -82,15 +81,17 @@ const genuineChecks = (events: PassportEvent[]) => events.filter((e) => e.type =
 export const lastChecked = (events: PassportEvent[]): number | null =>
   genuineChecks(events).reduce<number | null>((max, e) => (max == null || e.ts > max ? e.ts : max), null);
 
-/** Has the seal a report is about answered a tap after it? */
-const answeredSince = (report: PassportEvent, checks: PassportEvent[]): boolean =>
-  checks.some((c) => c.ts > report.ts && (!report.sealUidHash || !c.sealUidHash || c.sealUidHash === report.sealUidHash));
+const isReport = (e: PassportEvent): boolean => e.type === EventType.SEAL_DEAD && e.status === "reported";
 
-/** A report that a seal doesn't answer, and that seal hasn't answered since. */
-export function hasOpenReport(events: PassportEvent[]): boolean {
-  const checks = genuineChecks(events);
-  return events.some((r) => r.type === EventType.SEAL_DEAD && r.status === "reported" && !answeredSince(r, checks));
+/** What became of a report: we took that seal out of use ourselves, it has answered a tap since, or nothing so far. */
+function afterReport(report: PassportEvent, events: PassportEvent[]): "out of use" | "answered" | "open" {
+  const sameSeal = (e: PassportEvent) => !report.sealUidHash || !e.sealUidHash || e.sealUidHash === report.sealUidHash;
+  if (events.some((e) => e.type === EventType.SEAL_DEAD && e.status === "confirmed" && sameSeal(e))) return "out of use";
+  return genuineChecks(events).some((c) => c.ts > report.ts && sameSeal(c)) ? "answered" : "open";
 }
+
+/** A report that a seal doesn't answer, and nobody has settled it: neither the seal by answering nor we. */
+export const hasOpenReport = (events: PassportEvent[]): boolean => events.some((e) => isReport(e) && afterReport(e, events) === "open");
 
 /** Who sealed the bottle: the name our own records hold for whoever attached the seal, never one that was sent to us. */
 export const sealedBy = (events: PassportEvent[]): string | null =>

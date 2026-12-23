@@ -34,7 +34,7 @@ test("a fill level is never saved that nobody has set", () => {
 
 test("the last step says 'saved' only when the verifier names an entry, and never waits for a chain", () => {
   assert.match(source, /\{savedInHistory\(verify\.record\) \? SAVED : NOT_SAVED\}/);
-  assert.doesNotMatch(source, /setInterval\([^)]*record/i);
+  assert.doesNotMatch(source, /set(?:Interval|Timeout)\([^\n]*record/i);
 });
 
 test("New scan: the finished scan stays until the new session is there; a failed start goes to the session step", () => {

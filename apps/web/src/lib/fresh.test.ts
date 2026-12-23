@@ -51,6 +51,22 @@ test("a phone that slept through the end sees it when the page comes back", (t) 
   }
 });
 
+test("a phone whose clock is set back meanwhile still ends in time, and for good", (t) => {
+  phone(t);
+  t.mock.timers.reset();
+  t.mock.timers.enable({ apis: ["setTimeout"] });           // timers don't follow the phone's clock
+  let clock = START, over = 0;
+  t.mock.method(Date, "now", () => clock);
+  const pass = (seconds: number) => { clock += seconds * 1000; t.mock.timers.tick(seconds * 1000); };
+  whenOver("g", 177, () => over++);
+  pass(100);
+  clock -= 3_600_000;
+  pass(76);
+  assert.equal(over, 0);
+  pass(2);
+  assert.deepEqual([over, isOver("g")], [1, true]);
+});
+
 test("the back button draws the page as it was at first; the time doesn't start anew", (t) => {
   const { wait } = phone(t);
   let over = 0;

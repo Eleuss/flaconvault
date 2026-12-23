@@ -242,10 +242,11 @@ The verifier goes first, so the new web app goes live in front of the verifier o
 
 **The release with the own record (December 2026), in this order:**
 
-1. `railway variable set FV_RELAY_ENABLED=false --service verify`: no tap is copied to Solana any more. Copies already queued run out within ten minutes. Until the new verifier is up, the old web app says "Not saved to the public record this time" after a tap. The tap is saved all the same. Start step 2 right away.
-2. `zsh scripts/p1-rollout.sh deploy`: verifier, then web app. For the minutes in between, the old web app runs in front of the new verifier. It then shows no line about saving after a tap, and "Not saved to the public record this time" after a condition check, although both are saved.
-3. The marketplace (its own repository) right after. Its privacy page and the one here say that checks are no longer copied to Solana, which is true from step 1 on. If the release moves to another month, change `COPIES_ENDED` in `apps/web/src/app/privacy/page.tsx` and the month in the documents (`grep -rnE "De[cz]ember 2026" README.md docs`).
-4. The checks under [After both are up](#after-both-are-up). `NEXT_PUBLIC_EXPERT_PAGES` stays unset on Vercel.
+1. Merge the branch into `main`, push it and wait until CI is green for that commit. Then, from a clean checkout of `main`, `zsh scripts/p1-rollout.sh deploy --dry-run`. While the relay is still on, it stops at "Das Relay ist auf Railway schon an", which step 2 settles. Settle any other stop now: nothing on the live service has changed yet.
+2. `railway variable set FV_RELAY_ENABLED=false --service verify`: no tap is copied to Solana any more. Copies already queued run out within ten minutes. Until the new verifier is up, the old web app says "Not saved to the public record this time" after a tap. The tap is saved all the same. Start step 3 right away.
+3. `zsh scripts/p1-rollout.sh deploy`: verifier, then web app. For the minutes in between, the old web app runs in front of the new verifier. It then shows no line about saving after a tap, and "Not saved to the public record this time" after a condition check, although both are saved.
+4. The marketplace (its own repository) right after. Its privacy page and the one here say that checks are no longer copied to Solana, which is true from step 2 on. If the release moves to another month, change `COPIES_ENDED` in `apps/web/src/app/privacy/page.tsx` and the month in the documents (`grep -rnE "De[cz]ember 2026" README.md docs`).
+5. The checks under [After both are up](#after-both-are-up). `NEXT_PUBLIC_EXPERT_PAGES` stays unset on Vercel.
 
 On its first start the verifier adds the column `passports.chain_copy` and replaces the invented shop "Parfümerie X, Düsseldorf" by "FlaconVault" on the passes that were created with it.
 

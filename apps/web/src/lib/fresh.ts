@@ -8,15 +8,17 @@ const ends = new Map<string, number>();
 export const isOver = (id: string): boolean => (ends.get(id) ?? Infinity) <= Date.now();
 
 /**
- * Calls `onOver` once `seconds` have passed since this result was first opened. Also after the phone has slept: timers
- * stand still then, so it looks at the clock when the page comes back. Returns how to stop.
+ * Calls `onOver` once `seconds` have passed since this result was first opened. Two clocks can say so: the timer, which
+ * goes on when the phone's time is set back, and the phone's time, which goes on while the phone sleeps and no timer
+ * runs (looked at when the page comes back). Returns how to stop.
  */
 export function whenOver(id: string, seconds: number, onOver: () => void): () => void {
   const end = Math.min(ends.get(id) ?? Infinity, Date.now() + seconds * 1000);
   ends.set(id, end);
-  const look = () => { if (Date.now() >= end) onOver(); };
+  const over = () => { ends.set(id, 0); onOver(); };        // 0: over for good, also for the next visit
+  const look = () => { if (Date.now() >= end) over(); };
   look();
-  const timer = setTimeout(look, Math.max(0, end - Date.now()) + 50);
+  const timer = setTimeout(over, Math.max(0, end - Date.now()));
   document.addEventListener("visibilitychange", look);
   window.addEventListener("pageshow", look);
   return () => {

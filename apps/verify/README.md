@@ -50,6 +50,10 @@ uv run uvicorn fv.main:app --port 8787 --reload
 | `FV_MARKET_KEYS` | — | public keys of the marketplace, `1:<64 hex>` or two of them separated by a comma: only requests signed with one of them can seal a bottle ([`docs/sealing-api.md`](../../docs/sealing-api.md)). Empty = sealing is off (503 `sealing_off`) |
 | `FV_SEALS_PER_DAY` | `100` | sealings in 24 hours, the finished and the open ones (429 `daily_limit`). `0` = nothing can be sealed |
 | `FV_CHANGES_PER_DAY` | `5` | corrections and closings of passes in 24 hours, together (429 `daily_limit`). `0` = nothing can be changed |
+| `FV_BACKUP_URL` | — | `https://s3.<region>.<provider>/<bucket>`: where the encrypted copies of the database go ([below](#backup-and-repairs)). All four of these variables, or there is no backup: the log says which one is missing, and the service runs all the same |
+| `FV_BACKUP_KEY_ID` | — | id of the key for that storage |
+| `FV_BACKUP_KEY` | — | **secret** the key itself. It should only be able to add files |
+| `FV_BACKUP_RECIPIENTS` | — | two age public keys separated by a comma, `age1…,age1…`. Either private key opens every copy; neither belongs on this server |
 | `FV_NONCE_TTL_S` | `90` | nonce lifetime |
 | `FV_DB_PATH` | `./data/flaconvault.db` | SQLite file (relative to `apps/verify`) |
 | `FV_MEDIA_DIR` | `./data/media` | seal frames: staged uploads under `staging/<nonce>/`, kept ones as `<sha256>.bin` (+ `<sha256>.preview.<ext>`) |
@@ -125,7 +129,7 @@ reconcile job never looks an own pass up, and `POST /api/events` refuses every t
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/health` | `{ok, keyId, pubkeyHex, simulator, programId, build, arweave:{enabled, ok, problem, lastOkAt, lastErrorAt, lastErrorCode, failures, balanceSol, balanceOk}}` — the Arweave part is status only: `problem` is a code (`key_missing`, `key_invalid`, `key_file_missing`, `sidecar_missing`, `sidecar_dependencies_missing`, `node_missing`), never a path, key, wallet address or sidecar output (full detail in `/api/admin/status`). Also `cluster` (`FV_CLUSTER`) and `relay: {enabled, ok}` — `ok` = enabled, the on-chain HolderConfig read with a matching cluster tag, relayer balance not low, daily budget left; no balances, no keys. It answers with the relay off too (the web's TapGate checks it before forwarding a tap) |
+| GET | `/health` | `ok` is true unless `wrongChipKeys` names a chip key: then the settings have another key under that number than its seals were made with, and they would all read as forged ones (the web sends no taps while `ok` isn't true). `backup: {enabled, ok, lastAt}`: `ok` while the last good copy of the database is at most 48 hours old. `sealing`: whether `FV_MARKET_KEYS` is set. The rest: `{keyId, pubkeyHex, simulator, programId, build, arweave:{enabled, ok, problem, lastOkAt, lastErrorAt, lastErrorCode, failures, balanceSol, balanceOk}}` — the Arweave part is status only: `problem` is a code (`key_missing`, `key_invalid`, `key_file_missing`, `sidecar_missing`, `sidecar_dependencies_missing`, `node_missing`), never a path, key, wallet address or sidecar output (full detail in `/api/admin/status`). Also `cluster` (`FV_CLUSTER`) and `relay: {enabled, ok}` — `ok` = enabled, the on-chain HolderConfig read with a matching cluster tag, relayer balance not low, daily budget left; no balances, no keys. It answers with the relay off too (the web's TapGate checks it before forwarding a tap) |
 | GET | `/t?uid&ctr&cmac` or `/t?picc_data&cmac[&enc]` | Real tag landing (plain mirror, or encrypted SUN from the NFC Developer App — `enc` is decrypted and ignored). Checks CMAC + counter (**consumes**: advances `seals.last_counter`), logs a Tier-0 SCAN event when VALID and a `taps` row (random id in [2^32, 2^53), so ids cannot be enumerated) for every hit with a parsable chip UID; hits without one are not stored (`tapId` null), and a browser goes to `${FV_WEB_URL}/t?error=not_recognised` (a forged or damaged link), or to the plain `/t` when there were no tap parameters at all. INVALID taps are deleted after 24 h. A VALID tap on a dead seal is answered and stored as `NO_RESPONSE` (no token, no sighting). A VALID tap gets a one-time token (`secrets.token_urlsafe(16)`, only its sha256 is stored) with which `/api/verify` can adopt it; so does the tap of a chip without a pass while `FV_MARKET_KEYS` is set, for sealing. `Accept: application/json` or `&format=json` → tap JSON with [`record` and `copy`](#record-and-copy) and `sealing` (+ `tapToken` if there is one); otherwise `302 → ${FV_WEB_URL}/t?tap=<tapId>&k=<token>` (no `k` without a token). A browser never stays on this service: over the rate limit, which is checked before the tap is used, `302 → ${FV_WEB_URL}/t?error=busy` with the parameters the tap came with (`uid`, `ctr`, `cmac`, `picc_data`, `enc`), so the same tap can be tried again; after an unexpected error `302 → ${FV_WEB_URL}/t?error=failed`. A JSON caller gets the 429 `rate_limited` (`Retry-After`) or the 500 |
 | GET | `/api/tap/<tapId>` | Stored tap `{tapId, ts, verdict, counter, uid, serial, serialHash, uidHash, sealKind, sealDead, message}` — `uid` only with `FV_EXPERT_API`, for an `UNREGISTERED` tap of a chip that still has no seal (else `null`); never the token — plus [`record` and `copy`](#record-and-copy) of the tap, as in `GET /t?format=json`, and `sealing`: `"open"` while a chip without a pass is being put on a bottle, `"done"` once it has one, else `null` |
 | POST | `/api/sealing/<look, start, finish, cancel, state, correct, close, list>` | Sealing a bottle, for the marketplace only: every request is signed. See [`docs/sealing-api.md`](../../docs/sealing-api.md) |
@@ -576,6 +580,23 @@ Railway is not connected to GitHub: a push deploys nothing. The verifier is depl
 clean checkout of a commit that passed CI, after setting `FV_BUILD_SHA` to that commit
 ([`docs/deploy.md`](../../docs/deploy.md#deploying)).
 
+### Backup and repairs
+
+`fv/backup.py` copies the database once a day, and within a quarter of an hour after a pass was sealed, corrected or
+closed: `VACUUM INTO`, checked, gzip, [age](https://age-encryption.org) to two public keys, one `PUT` to an S3 storage.
+`backup_log` keeps when each copy was made and sent. `fv/repair.py` is for the day something is lost:
+
+```bash
+uv run --frozen python -m fv.repair restore <copy> --key <age key file> --to <new database file>
+uv run --frozen python -m fv.repair compare <list of the marketplace> --db <database file> [--apply]
+uv run --frozen python -m fv.repair reopen --since 2027-01-05T14:00 [--db <database file>] [--apply]
+```
+
+`restore` marks every seal (`seals.recheck`). Its first tap then only sets the counter and says "The check didn't finish":
+a link that was opened after the copy was made would otherwise count as a new tap. `compare` writes what the marketplace
+knows and the copy doesn't, `reopen` takes back closings; both ask for each pass, and only show what they would do without
+`--apply`. How to set it up, and what to do in which order: [`docs/deploy.md`](../../docs/deploy.md#backup).
+
 ### Removing seed data from a deployed database
 
 Older builds seeded every empty database, also in production, and signed those demo scans with the live server key.
@@ -647,6 +668,9 @@ fv/chain.py       PDAs (solders), Anchor account decoders, JSON-RPC       fv/rec
 fv/txverify.py    getTransaction checks behind POST /api/events          fv/routes_admin.py /api/admin/status, /api/admin/purge-seed
 fv/ratelimit.py   per-IP token buckets (FV_RATE_LIMIT_PER_MIN …)          fv/bodylimit.py   request body size limit (ASGI)
 fv/record.py      the own record: what is saved in our database (`record`)
+fv/sealing.py     sealing a bottle: rules, and what is written            fv/routes_sealing.py /api/sealing/*
+fv/market.py      signed requests of the marketplace                     fv/backup.py      daily copy of the database
+fv/repair.py      restore, compare, reopen (by hand)
 fv/relayer.py     public-record relay: queue, caps, shape allowlist, send fv/tickets.py     site attester tickets (P1: stub)
 config.py         SDMMAC_PARAM for libsdm                                libsdm/           vendored icedevml/sdm-backend (MIT)
                                                                          tests/            pytest suite

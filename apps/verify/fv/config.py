@@ -156,6 +156,10 @@ class Settings:
     seals_per_day: int = 100                               # FV_SEALS_PER_DAY — sealings in 24 hours, finished and open ones; 0 = none
     changes_per_day: int = 5                               # FV_CHANGES_PER_DAY — corrections and closings in 24 hours, together; 0 = none
     market_keys: str = field(default="", repr=False)       # FV_MARKET_KEYS — public keys of the marketplace, "1:<hex>[,2:<hex>]" (fv.market); empty = sealing is off
+    backup_url: str = ""                                   # FV_BACKUP_URL — "https://s3.<region>.<provider>/<bucket>" for the copies of the database (fv.backup)
+    backup_key_id: str = ""                                # FV_BACKUP_KEY_ID — id of the key for that storage
+    backup_key: str = field(default="", repr=False)        # FV_BACKUP_KEY — the key itself, which should only be able to add files (secret)
+    backup_recipients: str = field(default="", repr=False) # FV_BACKUP_RECIPIENTS — two age public keys the copies are encrypted to, "age1…,age1…"
     media_retention_s: int = 7 * 86400                     # FV_MEDIA_RETENTION_S — kept media no scan references is deleted after this (0 = never)
     # public record relay (docs/public-record.md §9.1)
     cluster: str = "devnet"                                # FV_CLUSTER — devnet | mainnet | localnet: cluster_tag of every FVSCAN2
@@ -213,6 +217,9 @@ class Settings:
             if int(getattr(self, name)) < 1:
                 raise ValueError(f"FV_{name.upper()} must be a positive integer")
         self.build_sha = (self.build_sha or "").strip()[:40]
+        self.backup_url = (self.backup_url or "").strip().rstrip("/")
+        for name in ("backup_key_id", "backup_key", "backup_recipients"):
+            setattr(self, name, (getattr(self, name) or "").strip())
         if int(self.media_retention_s) < 0:
             raise ValueError("FV_MEDIA_RETENTION_S must be 0 (keep forever) or a positive number of seconds")
         self.cluster = (self.cluster or "devnet").strip().lower()
@@ -466,6 +473,10 @@ def settings_from_env() -> Settings:
         market_keys=e("FV_MARKET_KEYS") or "",
         seals_per_day=int(e("FV_SEALS_PER_DAY") or 100),
         changes_per_day=int(e("FV_CHANGES_PER_DAY") or 5),
+        backup_url=e("FV_BACKUP_URL") or "",
+        backup_key_id=e("FV_BACKUP_KEY_ID") or "",
+        backup_key=e("FV_BACKUP_KEY") or "",
+        backup_recipients=e("FV_BACKUP_RECIPIENTS") or "",
         media_retention_s=int(e("FV_MEDIA_RETENTION_S") or 7 * 86400),
         cluster=e("FV_CLUSTER") or "devnet",
         relay_enabled=_bool(e("FV_RELAY_ENABLED"), False),

@@ -27,7 +27,9 @@ CREATE TABLE IF NOT EXISTS seals (
   last_counter  INTEGER NOT NULL DEFAULT 0,
   dead          INTEGER NOT NULL DEFAULT 0,
   attached_at   INTEGER NOT NULL,
-  key_no        INTEGER NOT NULL DEFAULT 1   -- the chip key it was made with (Settings.chip_keys); it answers to no other
+  key_no        INTEGER NOT NULL DEFAULT 1,  -- the chip key it was made with (Settings.chip_keys); it answers to no other
+  key_check     TEXT,                        -- tells that key from another one under the same number (fv.service.key_check); set by the seal's taps
+  recheck       INTEGER NOT NULL DEFAULT 0   -- 1 after a restore (fv.repair): last_counter may be too low, so the next tap only sets it
 );
 CREATE INDEX IF NOT EXISTS seals_serial ON seals(serial);
 
@@ -223,3 +225,12 @@ CREATE TABLE IF NOT EXISTS market_requests (
   keep_until    INTEGER NOT NULL
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS market_requests_keep ON market_requests(keep_until);
+
+-- Copies of this database sent to a storage outside (fv.backup). A row is written before its copy is made, so every copy says
+-- when that was: its newest row is its own, still without sent_at.
+CREATE TABLE IF NOT EXISTS backup_log (
+  name          TEXT PRIMARY KEY,
+  made_at       INTEGER NOT NULL,
+  sent_at       INTEGER,              -- NULL: the storage never confirmed it
+  bytes         INTEGER
+);

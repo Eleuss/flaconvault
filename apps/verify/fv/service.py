@@ -10,10 +10,11 @@ import json
 import re
 import secrets
 from dataclasses import dataclass
+from functools import lru_cache
 
 from fv import proof
 from fv.config import Settings
-from fv.db import (advance_seal_counter, bump_attester, drop_superseded_sighting, get_seal_by_uid, get_tap,
+from fv.db import (advance_seal_counter, bump_attester, catch_up_seal, drop_superseded_sighting, get_seal_by_uid, get_tap,
                    last_counter_unregistered, mark_tap_adopted, newer_confirmed_scan_exists, previous_scan_before,
                    set_passport_grade, update_event_payload)
 from fv.enums import INVALID, REPLAY, UNREGISTERED, VALID
@@ -31,6 +32,7 @@ class TapCheck:
     error: str | None = None         # parse error text for INVALID
     encrypted: bool = False          # tap came as picc_data (+enc) instead of plain uid/ctr
     key_no: int = 1                  # the chip key it was made with (Settings.chip_keys)
+    recheck: bool = False            # the seal's first tap after a restore: says nothing, the next one counts
 
     @property
     def serial(self) -> str | None:
@@ -142,6 +144,9 @@ def check_tap(conn, settings: Settings, uid: str | None, ctr: str | int | None, 
 
     A seal answers only to the chip key it was made with, and the taps of a chip without a seal are counted for each key
     of its own (last_counter_unregistered).
+
+    After a restore (fv.repair) the counter of a seal may be older than links that were opened since. Its first tap then
+    only sets the counter, so an old link can't pass for a new tap: REPLAY, with `recheck` for a page that asks for another.
     """
     if auth is None:
         auth = authenticate_tap(settings, uid, ctr, cmac, picc_data=picc_data, enc=enc)
@@ -157,10 +162,30 @@ def check_tap(conn, settings: Settings, uid: str | None, ctr: str | int | None, 
     last = int(seal["last_counter"]) if seal else last_counter_unregistered(conn, uid_hex, auth.key_no)
     if ctr_n <= last:
         return TapCheck(REPLAY, seal=seal, **known)
+    if seal and seal["recheck"]:
+        if consume:
+            catch_up_seal(conn, seal["uid_hash"], ctr_n)
+        return TapCheck(REPLAY, seal=seal, recheck=True, **known)
     if seal and consume:
-        advance_seal_counter(conn, seal["uid_hash"], ctr_n)
+        advance_seal_counter(conn, seal["uid_hash"], ctr_n, key_check(settings, auth.key_no))
         seal = dict(seal, last_counter=ctr_n)
     return TapCheck(VALID if seal else UNREGISTERED, seal=seal, **known)
+
+
+def key_check(settings: Settings, key_no: int) -> str:
+    """Tells a chip key from another one, and how the keys of the chips are made from it. Says nothing about the key itself."""
+    return _key_check(settings.key_mode, settings.chip_keys[key_no], settings.sdm_derive)
+
+
+@lru_cache(maxsize=16)
+def _key_check(mode: str, master: bytes, derive: str) -> str:
+    return hashlib.sha256(b"flaconvault chip key" + key_for_uid(mode, master, bytes(7), derive)).hexdigest()[:16]
+
+
+def wrong_chip_keys(conn, settings: Settings) -> list[int]:
+    """The numbers that have another key now than the seals in use were made with. All of these seals would read as forged ones."""
+    made_with = conn.execute("SELECT DISTINCT key_no, key_check FROM seals WHERE dead=0 AND key_check IS NOT NULL").fetchall()
+    return sorted({r["key_no"] for r in made_with if r["key_no"] in settings.chip_keys and r["key_check"] != key_check(settings, r["key_no"])})
 
 
 ADOPT_WINDOW_S = 180

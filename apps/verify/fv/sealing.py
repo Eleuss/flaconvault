@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import json
 import secrets
-import sqlite3
 import unicodedata
 from datetime import datetime, timezone
 from typing import Annotated, Literal
@@ -283,10 +282,13 @@ def finish(conn, body: Finish, ts: int, *, market_key: int) -> dict:
     problem = "chip_sealed" if get_seal_by_uid(conn, row["uid_hex"]) else _finish_problem(row, body.staff, tap, ts)
     if problem or not mark_tap_adopted(conn, tap["id"], ts):
         raise refusal(problem or "tap_used")
-    serial = _write_pass(conn, body, row, tap, ts)
+    serial = new_serial(ts)                                 # taken once in many billions: then nothing is written, and the same request works
+    write_pass(conn, serial=serial, place=body.place, bottle=body.bottle, uid_hex=row["uid_hex"], key_no=row["key_no"], ts=ts,
+               last_counter=max(int(tap["ctr"]), last_counter_unregistered(conn, row["uid_hex"], row["key_no"])),
+               first_check={"counter": int(tap["ctr"]), "tapId": tap["id"]})
     conn.execute("UPDATE sealings SET state='done', ended_at=?, serial=?, content_json=? WHERE id=?",
                  (ts, serial, content, row["id"]))
-    _log(conn, ts=ts, serial=serial, staff=body.staff, action="seal", market_key=market_key, after=_values(body))
+    write_log(conn, ts=ts, serial=serial, staff=body.staff, action="seal", market_key=market_key, after=values(body))
     return view(_get(conn, row["id"]), ts)
 
 
@@ -325,11 +327,16 @@ def pass_view(r: dict) -> dict:
             "closed": bool(r["void"]), "closedAt": r["closed_at"] if r["void"] else None}
 
 
-def _pass(conn, serial: str) -> dict:
+def sealed_pass(conn, serial: str) -> dict | None:
     row = conn.execute(f"{_PASSES} p.serial=?", (serial,)).fetchone()
+    return dict(row) if row else None
+
+
+def _pass(conn, serial: str) -> dict:
+    row = sealed_pass(conn, serial)
     if row is None:
         raise refusal("pass_not_own" if get_passport(conn, serial) else "pass_unknown")
-    return dict(row)
+    return row
 
 
 def _check_changes_left(conn, settings: Settings, ts: int) -> None:
@@ -341,7 +348,7 @@ def _check_changes_left(conn, settings: Settings, ts: int) -> None:
 def correct(conn, settings: Settings, body: Correct, ts: int, *, market_key: int) -> dict:
     """Sets everything the form asked for, on the first day. The pass then shows the day of the correction."""
     row = _pass(conn, body.serial)
-    was, wanted = {k: pass_view(row)[k] for k in ("place", "bottle")}, _values(body)
+    was, wanted = {k: pass_view(row)[k] for k in ("place", "bottle")}, values(body)
     if was == wanted:
         return pass_view(row)
     if row["void"]:
@@ -349,14 +356,8 @@ def correct(conn, settings: Settings, body: Correct, ts: int, *, market_key: int
     if ts - row["sealed_at"] > CORRECT_S:
         raise refusal("correct_too_late")
     _check_changes_left(conn, settings, ts)
-    b, kind = body.bottle, PLACES[body.place]
-    conn.execute("UPDATE passports SET brand=?, name=?, concentration=?, volume_ml=?, batch=? WHERE serial=?",
-                 (b.brand, b.name, b.concentration, b.volumeMl, b.batch, body.serial))
-    conn.execute("UPDATE seals SET kind=? WHERE uid_hash=?", (kind, row["uid_hash"]))
-    for e in events_for(conn, body.serial):
-        if e["type"] == EventType.SEAL_ATTACH and e["seal_uid_hash"] == row["uid_hash"]:      # the history names the place
-            update_event_payload(conn, e["id"], {**json.loads(e["payload_json"]), **_place(kind)})
-    _log(conn, ts=ts, serial=body.serial, staff=body.staff, action="correct", market_key=market_key, before=was, after=wanted)
+    write_values(conn, row, body.place, body.bottle)
+    write_log(conn, ts=ts, serial=body.serial, staff=body.staff, action="correct", market_key=market_key, before=was, after=wanted)
     return pass_view(_pass(conn, body.serial))
 
 
@@ -366,12 +367,8 @@ def close(conn, settings: Settings, body: Close, ts: int, *, market_key: int) ->
     if row["void"]:
         return pass_view(row)
     _check_changes_left(conn, settings, ts)
-    void_passport(conn, body.serial, Grade.VOID)
-    mark_seal_dead(conn, row["uid_hash"])
-    insert_event(conn, serial=body.serial, type=EventType.SEAL_DEAD, ts=ts, actor_pubkey=None, actor_label=OWN_NAME, tx_sig=None,
-                 status="confirmed", seal_uid_hash=row["uid_hash"], payload={"uidTail": uid_tail(row["uid_hex"])},
-                 grade_after=Grade.VOID, country=None, city=None)
-    _log(conn, ts=ts, serial=body.serial, staff=body.staff, action="close", market_key=market_key)
+    write_closing(conn, row, ts)
+    write_log(conn, ts=ts, serial=body.serial, staff=body.staff, action="close", market_key=market_key)
     return pass_view(_pass(conn, body.serial))
 
 
@@ -381,9 +378,9 @@ def list_passes(conn, body: ListAfter) -> dict:
     return {"passes": [pass_view(r) for r in rows[:PAGE]], "next": rows[PAGE - 1]["serial"] if len(rows) > PAGE else None}
 
 
-# ---------- what is written ----------
+# ---------- what is written, here and when a pass is repaired by hand (fv.repair) ----------
 
-def _values(body: Finish | Correct) -> dict:
+def values(body) -> dict:
     return {"place": body.place, "bottle": body.bottle.model_dump()}
 
 
@@ -391,8 +388,8 @@ def _place(kind: int) -> dict:
     return {"kind": kind, "kindName": SEAL_KIND_NAMES[kind]}
 
 
-def _log(conn, *, ts: int, serial: str, staff: str, action: str, market_key: int, before: dict | None = None,
-         after: dict | None = None) -> None:
+def write_log(conn, *, ts: int, serial: str, staff: str, action: str, market_key: int | None, before: dict | None = None,
+              after: dict | None = None) -> None:
     text = lambda v: None if v is None else json.dumps(v, ensure_ascii=False, sort_keys=True)  # noqa: E731
     conn.execute("INSERT INTO pass_log(ts, serial, staff, action, market_key, before_json, after_json) VALUES(?,?,?,?,?,?,?)",
                  (ts, serial, staff, action, market_key, text(before), text(after)))
@@ -404,22 +401,13 @@ def new_serial(ts: int) -> str:
     return f"SN-{year}-" + "".join(secrets.choice(LETTERS) for _ in range(8))
 
 
-def _write_pass(conn, body: Finish, row: dict, tap: dict, ts: int) -> str:
+def write_pass(conn, *, serial: str, place: Place, bottle: Bottle, uid_hex: str, key_no: int, last_counter: int, ts: int,
+               first_check: dict) -> None:
     """Pass, seal and the first three entries. Plain inserts: a number or a chip that is taken stops everything."""
-    b = body.bottle
-    for attempt in range(8):
-        serial = new_serial(ts)
-        try:
-            insert_own_pass(conn, serial=serial, serial_hash=proof.serial_hash(serial).hex(), brand=b.brand, name=b.name,
-                            concentration=b.concentration, volume_ml=b.volumeMl, batch=b.batch, grade=Grade.A, created_at=ts)
-            break
-        except sqlite3.IntegrityError:
-            if attempt == 7:
-                raise
-    uid_hex, kind = row["uid_hex"], PLACES[body.place]
-    uid_hash = proof.uid_hash(bytes.fromhex(uid_hex)).hex()
-    insert_seal(conn, uid_hash=uid_hash, uid_hex=uid_hex, serial=serial, kind=kind, key_no=row["key_no"], attached_at=ts,
-                last_counter=max(int(tap["ctr"]), last_counter_unregistered(conn, uid_hex, row["key_no"])))
+    insert_own_pass(conn, serial=serial, serial_hash=proof.serial_hash(serial).hex(), brand=bottle.brand, name=bottle.name,
+                    concentration=bottle.concentration, volume_ml=bottle.volumeMl, batch=bottle.batch, grade=Grade.A, created_at=ts)
+    uid_hash, kind = proof.uid_hash(bytes.fromhex(uid_hex)).hex(), PLACES[place]
+    insert_seal(conn, uid_hash=uid_hash, uid_hex=uid_hex, serial=serial, kind=kind, key_no=key_no, attached_at=ts, last_counter=last_counter)
     ours = dict(serial=serial, ts=ts, actor_pubkey=None, actor_label=OWN_NAME, tx_sig=None, status="confirmed",
                 grade_after=Grade.A, country=None, city=None)
     # no perfume in the first entry: it would go on naming the wrong one after a correction
@@ -427,5 +415,22 @@ def _write_pass(conn, body: Finish, row: dict, tap: dict, ts: int) -> str:
     insert_event(conn, **ours, type=EventType.SEAL_ATTACH, seal_uid_hash=uid_hash,
                  payload={"uidHash": "0x" + uid_hash, "uidTail": uid_tail(uid_hex), **_place(kind)})
     insert_event(conn, **ours, type=EventType.SCAN, seal_uid_hash=uid_hash,
-                 payload={"tier": 0, "verdict": VALID, "counter": int(tap["ctr"]), "tapId": tap["id"], "purpose": "BIRTH"})
-    return serial
+                 payload={"tier": 0, "verdict": VALID, "purpose": "BIRTH", **first_check})
+
+
+def write_values(conn, row: dict, place: Place, bottle: Bottle) -> None:
+    kind = PLACES[place]
+    conn.execute("UPDATE passports SET brand=?, name=?, concentration=?, volume_ml=?, batch=? WHERE serial=?",
+                 (bottle.brand, bottle.name, bottle.concentration, bottle.volumeMl, bottle.batch, row["serial"]))
+    conn.execute("UPDATE seals SET kind=? WHERE uid_hash=?", (kind, row["uid_hash"]))
+    for e in events_for(conn, row["serial"]):
+        if e["type"] == EventType.SEAL_ATTACH and e["seal_uid_hash"] == row["uid_hash"]:      # the history names the place
+            update_event_payload(conn, e["id"], {**json.loads(e["payload_json"]), **_place(kind)})
+
+
+def write_closing(conn, row: dict, ts: int) -> None:
+    void_passport(conn, row["serial"], Grade.VOID)
+    mark_seal_dead(conn, row["uid_hash"])
+    insert_event(conn, serial=row["serial"], type=EventType.SEAL_DEAD, ts=ts, actor_pubkey=None, actor_label=OWN_NAME, tx_sig=None,
+                 status="confirmed", seal_uid_hash=row["uid_hash"], payload={"uidTail": uid_tail(row["uid_hex"])},
+                 grade_after=Grade.VOID, country=None, city=None)

@@ -18,7 +18,7 @@ Read these before setting any variable.
 
 1. **Simulator off.** `FV_DEV_SIMULATOR=false` (the default). `/api/dev/*` then answers 404.
 2. **Never factory keys in production.** `FV_KEY_MODE=factory` uses the NXP null keys, which anyone can compute, so anyone could forge a valid tap. Production uses the key mode the stickers were programmed with: `sdmbackend` with `FV_SDM_DERIVE=legacy` for stickers written with the NFC Developer App (see `docs/hardware-day.md`). Factory mode is for local development with the simulator only.
-3. **Secrets come from the platform's secret store** (Railway service variables), never from the repo and never copied from a local `.env`: `FV_MASTER_KEY`, `FV_SERVER_ED25519_SEED`, `FV_ADMIN_TOKEN`, `FV_IRYS_KEY_JSON`, and for the public record `FV_RELAYER_KEY`, `FV_HOLDER_KEY`, `FV_ISSUER_KEY` (one set per cluster, each its own key).
+3. **Secrets come from the platform's secret store** (Railway service variables), never from the repo and never copied from a local `.env`: `FV_MASTER_KEY`, `FV_SERVER_ED25519_SEED`, `FV_ADMIN_TOKEN`, `FV_IRYS_KEY_JSON`, `FV_BACKUP_KEY`, and for the public record `FV_RELAYER_KEY`, `FV_HOLDER_KEY`, `FV_ISSUER_KEY` (one set per cluster, each its own key).
 4. **A production-only signing key.** Generate a seed that exists only in the secret store, register its public key on-chain under its own key id (`add_server_key`, see `docs/devnet.md`) and set `FV_SERVER_KEY_ID` to that id. A local verifier, especially one with the simulator on or exposed through a tunnel, must never hold the production seed or the production master key: it could sign scans and mint taps that production accepts.
 5. **No demo seed.** `docs/seed/passports.json` is sample data with fake transaction signatures. The verifier loads it into an empty database only with `FV_DEV_SIMULATOR=true` or `FV_SEED_DEMO=true`, so keep both `false`. Keep `FV_SEED_PATH` at its default: the startup check and `POST /api/admin/purge-seed` use the file to recognise seed rows left in an older database.
 6. **CORS lists only the web origin.** Never `localhost` in production.
@@ -44,6 +44,10 @@ Read these before setting any variable.
 | `FV_MARKET_KEYS` | empty until sealing is switched on, then `1:<public key of the marketplace, 64 hex characters>` | not a secret; the private half stays with the marketplace ([`sealing-api.md`](sealing-api.md)). Empty: `/api/sealing/…` answers 503 `sealing_off`. This is also the way to stop sealing at once |
 | `FV_SEALS_PER_DAY` | `100` (default) | sealings in 24 hours, the finished and the open ones. `0`: nothing can be sealed. There is no setting for "no limit" |
 | `FV_CHANGES_PER_DAY` | `5` (default) | corrections and closings of passes in 24 hours, together. `0`: nothing can be corrected or closed |
+| `FV_BACKUP_URL` | `https://s3.<region>.<provider>/<bucket>`, for example `https://s3.eu-central-003.backblazeb2.com/<bucket>` | the storage for the encrypted copies of the database ([Backup](#backup)). Without all four of these variables there is no backup; the log says so at every start |
+| `FV_BACKUP_KEY_ID` | id of the key for that bucket | |
+| `FV_BACKUP_KEY` | **secret** | a key that can only add files to that bucket |
+| `FV_BACKUP_RECIPIENTS` | `age1…,age1…` | two age public keys. Not a secret; the private halves never come near this server |
 | `FV_NONCE_TTL_S` | `90` | scan session lifetime |
 | `FV_RATE_LIMIT_PER_MIN` | `60` (default) | per-client (IPv4 address, IPv6 /64) request budget for every POST route, `GET /t` and the resume `GET /api/verify/<id>` (429 `rate_limited`; `GET /t` sends a browser to the web app's `/t?error=busy` instead) |
 | `FV_REPORT_LIMIT_PER_HOUR` | `3` (default) | unverified SEAL_DEAD reports per client and hour (429 `report_limited`) |
@@ -82,7 +86,7 @@ Read these before setting any variable.
 | `FV_RELAY_CU_LIMIT` | `150000` (default) | compute unit limit of a relay transaction |
 | `FV_RELAY_MAX_PRIORITY_MICROLAMPORTS` | `10000` (default) | ceiling of the priority fee price (micro-lamports per compute unit) |
 | `FV_RELAY_INTERVAL_S` | `2` (default) | relay loop interval in seconds |
-| `FV_DB_PATH`, `FV_MEDIA_DIR`, `FV_NODE_BIN` | set by the image | `/data/flaconvault.db`, `/data/media`, `/usr/local/bin/node` (`Dockerfile.verify`) |
+| `FV_DB_PATH`, `FV_MEDIA_DIR`, `FV_NODE_BIN` | set by the image | `/data/flaconvault.db`, `/data/media`, `/usr/local/bin/node` (`Dockerfile.verify`). `FV_DB_PATH` is set here only after a [restore](#when-the-database-is-lost) |
 | `PORT` | set by Railway | the Dockerfile honours it (`FV_PORT` is not used in the container) |
 
 ## Web app (Vercel)
@@ -116,6 +120,65 @@ Read these before setting any variable.
 6. `curl -s https://verify.flaconvault.com/health` shows `"relay": {"enabled": false, "ok": false}`: nothing is copied to Solana.
 7. The pages for partners are off: `curl -s -o /dev/null -w '%{http_code}\n' https://app.flaconvault.com/market` prints `404`, and so do their routes: `curl -s -o /dev/null -w '%{http_code}\n' https://verify.flaconvault.com/api/passports`.
 8. A forged seal gets a warning: `curl -s -o /dev/null -w '%{redirect_url}\n' 'https://verify.flaconvault.com/t?picc_data=00&cmac=00'` prints `https://app.flaconvault.com/t?error=not_recognised`, and that page says "Seal not recognised".
+
+## Backup
+
+With the four `FV_BACKUP_…` variables set, the verifier copies its database to a storage outside Railway: once a day, and within a quarter of an hour after a pass was sealed, corrected or closed. A copy is one file, `flaconvault-<time in UTC>.db.gz.age`: the SQLite database, packed with gzip and encrypted with [age](https://age-encryption.org) to two public keys. Neither this server nor the storage can open it. The usual tools can, without our code:
+
+```bash
+age -d -i <key file> <copy> | gunzip > flaconvault.db
+```
+
+Not in it: the photos of condition checks (`/data/media`; with `FV_EXPERT_API=false` there are no new ones), the photos of sealings (the marketplace keeps them), and the keys. **Without its chip keys a restored database can't check a single seal**, so `FV_MASTER_KEY`, `FV_MASTER_KEYS` and `FV_SERVER_ED25519_SEED` are kept offline as well, in two places, before the first bottle is sealed.
+
+A copy that fails stops nothing. `railway logs` says why, the next attempt comes a quarter of an hour later, and `GET /health` shows `"backup": {"enabled", "ok", "lastAt"}`. `ok` is `false` once the last good copy is older than 48 hours; the marketplace looks at it every day.
+
+### Setting it up
+
+1. Two key pairs, made on a computer and not on a server: `age-keygen -o flaconvault-1.txt` and `age-keygen -o flaconvault-2.txt`. The two public keys go into `FV_BACKUP_RECIPIENTS`. Keep the two files offline in two different places and delete them from the computer. One of them is enough to open every copy.
+2. A private bucket in the EU, at another company than the server's. Before the first upload: object lock on (often only possible while the bucket is being made), with a default retention of 62 days in compliance mode, so that until then nobody can delete a copy, whoever has our passwords. And a lifecycle rule that deletes the files after 70 days.
+3. A key for this one bucket that can add files and nothing else. At Backblaze B2 that is the capability `writeFiles` alone, which its command line can give.
+4. The variables. `FV_BACKUP_KEY` comes from stdin and never stands on a command line: `railway variable set FV_BACKUP_KEY --stdin --service verify`.
+5. A minute or two after the start, `GET /health` shows `"backup": {"enabled": true, "ok": true, …}`, and the first file is in the bucket. Look at its lock date there: it should be about 62 days ahead.
+6. Open this first copy with the `restore` command below, once with each key. Do that again every six months. A copy that nobody has ever opened is only a hope.
+
+### When the database is lost
+
+1. Empty `FV_MARKET_KEYS`, so that nothing is sealed meanwhile.
+2. On the storage's web page, take the newest copy whose time of upload fits the time in its name. Look at hidden files and older versions too: somebody with this server's key could have hidden a copy or added a false one, but couldn't have changed or deleted any.
+3. On a computer, in `apps/verify`, make a database of it. This prints how old the copy is and what is in it.
+
+   ```bash
+   uv run --frozen python -m fv.repair restore <copy> --key <key file> --to restored.db
+   ```
+
+   Every seal is marked now: its first tap only sets the counter and says "The check didn't finish", because a link that was opened after the copy was made would otherwise count as a new tap.
+4. Export the marketplace's list of its sealings (in its repository) and compare. The first command only shows what is different. With `--apply` it asks for each pass and writes what the marketplace has.
+
+   ```bash
+   uv run --frozen python -m fv.repair compare <list>.json --db restored.db
+   uv run --frozen python -m fv.repair compare <list>.json --db restored.db --apply
+   ```
+
+   It writes only what happened after the copy was made. An older difference isn't part of the loss: it is shown, and somebody has to find out where it comes from.
+5. Put the file on the volume under a new name and start with it. Never under the old name: a `-wal` file left there would be written into the new database.
+
+   ```bash
+   railway volume files upload restored.db /restored.db
+   railway variable set FV_DB_PATH=/data/restored.db --service verify
+   ```
+6. `GET /health` shows `"ok": true` and `"wrongChipKeys": []`. A number there means that the key typed in under it isn't the one its seals were made with. Then hold a phone to a sealed bottle twice: "The check didn't finish", then "Seal genuine".
+7. Set `FV_MARKET_KEYS` again when the marketplace's own daily check finds no difference, and delete the files from the computer.
+
+### When passes were closed that shouldn't have been
+
+Nothing in the marketplace's interface opens a closed pass again. By hand on the server it can be done. This shows the passes closed since a time (UTC); with `--apply` at the end it asks for each one:
+
+```bash
+railway ssh --service verify -- /app/apps/verify/docker-entrypoint.sh /app/apps/verify/.venv/bin/python -m fv.repair reopen --since 2027-01-05T14:00
+```
+
+The history of the pass then shows no closing any more. `pass_log` keeps both.
 
 ## Public record relay (devnet rollout)
 

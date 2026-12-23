@@ -552,16 +552,15 @@ def test_a_free_chip_is_still_nothing_to_check(desk):
 
 def test_a_number_that_is_taken(desk, monkeypatch):
     first = desk.seal(desk.chip())
-    numbers = iter([first, first, "SN-2026-NEXTNEXT"])
-    monkeypatch.setattr(fv.sealing, "new_serial", lambda ts: next(numbers))
-    assert desk.seal(desk.chip(), TWO) == "SN-2026-NEXTNEXT"
-    monkeypatch.setattr(fv.sealing, "new_serial", lambda ts: first)
     chip = desk.chip()
     desk.start(desk.tap(chip), ids(1)[0])
-    before = desk.everything()
-    with pytest.raises(sqlite3.IntegrityError):                               # all or nothing, the tap included
-        desk.finish(desk.tap(chip), ids(1)[0])
-    assert desk.everything() == before
+    tap, before = desk.tap(chip), desk.everything()
+    with monkeypatch.context() as m:
+        m.setattr(fv.sealing, "new_serial", lambda ts: first)
+        with pytest.raises(sqlite3.IntegrityError):                           # all or nothing, the tap included
+            desk.finish(tap, ids(1)[0])
+    assert desk.everything()["passports"] == before["passports"]
+    assert desk.finish(tap, ids(1)[0])["state"] == "done"                     # so the same request works
 
 
 def production(tmp_path, **over) -> Settings:

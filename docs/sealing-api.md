@@ -139,6 +139,8 @@ For a torn seal or a wrong bottle: the pass is closed and its seal is out of use
 
 Every pass made by sealing, ordered by number, 200 at a time. `after` is `null`, or `next` of the answer before; `next` is `null` on the last page. The marketplace compares the list with its own once a day. A difference means that one of the two has lost something, or that somebody else has used the key: that is also why `correctedAt` is in it.
 
+The same check should look at `GET /health`: `ok`, and `backup.ok` (the last good copy of this database is at most 48 hours old, [`deploy.md`](deploy.md#backup)).
+
 ## Repeats
 
 An answer can get lost. The same request can then be sent again, with a new request id and a new signature:

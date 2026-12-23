@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from fv import arweave, relayer, routes_admin, routes_api, routes_chain, routes_dev, routes_sealing, routes_tag
+from fv import arweave, backup, relayer, routes_admin, routes_api, routes_chain, routes_dev, routes_sealing, routes_tag
 from fv.bodylimit import BodySizeLimit
 from fv.chain import Rpc, decode_registry, pda_registry
 from fv.config import Settings, settings_from_env
@@ -21,6 +21,7 @@ from fv.db import Database, get_chain_state, replace_placeholder_shop, seal_key_
 from fv.ratelimit import forget_idle
 from fv.reconcile import reconcile_once
 from fv.seed import count_seed_rows, run_seed
+from fv.service import wrong_chip_keys
 
 log = logging.getLogger("fv")
 ARWEAVE_PROBE_S = 3600          # Irys balance probe interval of the background loop
@@ -98,6 +99,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 log.exception("relay cycle failed")
             await state.sleep(settings.relay_interval_s)
 
+    async def backup_loop() -> None:
+        """fv.backup decides when a copy is due. One that failed is tried again after a pause, and nothing else waits for it."""
+        while True:
+            await asyncio.sleep(60)
+            try:
+                if await asyncio.to_thread(backup.run, db, settings):
+                    log.info("backup: a copy of the database is stored")
+            except Exception:  # noqa: BLE001 — keep the loop alive (storage down, …)
+                log.exception("backup failed")
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         settings.check_startup()      # forgeable keys (factory / all-zero master without the simulator), simulator with real keys
@@ -109,6 +120,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if missing:                   # every one of these seals would read as a forged one, and nothing would say why
             raise RuntimeError(f"refusing to start: the database holds seals with chip key {', '.join(map(str, sorted(missing)))}, "
                                "which FV_MASTER_KEYS does not have")
+        with db.connect() as conn:
+            app.state.wrong_chip_keys = wrong_chip_keys(conn, settings)
+        for number in app.state.wrong_chip_keys:
+            log.error("chip key %s is not the one its seals were made with, so they would all read as forged ones: GET /health is "
+                      "not ok and the web sends no taps until the right key is set", number)
         if not settings.seed_enabled:
             with db.connect() as conn:
                 renamed = replace_placeholder_shop(conn)
@@ -153,10 +169,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                      settings.cluster, settings.program_id, settings.relayer_pubkey)
         else:
             log.info("public-record relay off (FV_RELAY_ENABLED=false): no scan is copied, all are saved in our database")
+        backup_task, problem = None, backup.problem(settings)
+        if problem is None:
+            backup_task = asyncio.create_task(backup_loop())
+            log.info("backup on: a copy of the database goes to %s every day and after every change of a pass", settings.backup_url)
+        elif not settings.dev_simulator:
+            log.error("no backup of the database: %s", problem)
         try:
             yield
         finally:
-            for t in (task, relay_task):
+            for t in (task, relay_task, backup_task):
                 if t:
                     t.cancel()
                     try:

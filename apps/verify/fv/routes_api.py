@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from fv import arweave, media_store, proof, record, relayer, tickets, txverify
+from fv import arweave, backup, media_store, proof, record, relayer, tickets, txverify
 from fv.chain import RpcError, pda_holding, pda_passport, pda_scan, pda_seal
 from fv.config import Settings
 from fv.db import (ORDER_DISPUTE, ORDER_RELEASED, ORIGIN_OWN, consume_nonce, event_actors, find_event, get_attester,
@@ -149,9 +149,13 @@ class EventBody(BaseModel):
 
 @router.get("/health")
 def health(request: Request, conn=Depends(get_conn), settings: Settings = Depends(get_settings)):
-    """Liveness and status flags (no balances, no keys). Answers while the relay is off: the web's TapGate needs it."""
-    return {"ok": True, "keyId": settings.server_key_id, "pubkeyHex": proof.public_key(settings.server_seed).hex(),
-            "simulator": settings.dev_simulator, "sealing": bool(settings.market_public_keys),
+    """Liveness and status flags (no balances, no keys). Answers while the relay is off: the web's TapGate needs it.
+
+    `ok` false: this service would call our own seals forged (`wrongChipKeys`, fv.service.wrong_chip_keys). The web then sends
+    it no tap and says that the check isn't available."""
+    wrong = getattr(request.app.state, "wrong_chip_keys", [])
+    return {"ok": not wrong, "wrongChipKeys": wrong, "keyId": settings.server_key_id, "pubkeyHex": proof.public_key(settings.server_seed).hex(),
+            "simulator": settings.dev_simulator, "sealing": bool(settings.market_public_keys), "backup": backup.health(conn, settings),
             "programId": settings.program_id or None,
             "build": getattr(settings, "build_sha", "") or None, "arweave": arweave.health(settings),
             "cluster": settings.cluster,

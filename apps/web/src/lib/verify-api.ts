@@ -61,9 +61,14 @@ export type VerifyResult = VerifyResponse & {
   anchor?: "relay" | "wallet"; purpose?: string | null; actorKind?: string | null; cluster?: string | null;
   record?: SavedRecord | null;
 };
-/** GET /health. `build` is the deployed commit (when the platform reports it), `arweave` the archiving status. */
+/**
+ * GET /health. `build` is the deployed commit (when the platform reports it), `arweave` the archiving status, `backup` the
+ * last good copy of its database. `ok` is false when it would call our own seals forged (`wrongChipKeys`).
+ */
 export interface Health {
   ok: boolean; keyId: number; pubkeyHex: string; simulator: boolean; sealing?: boolean; programId: string | null;
+  wrongChipKeys?: number[];
+  backup?: { enabled: boolean; ok: boolean; lastAt: number | null };
   build?: string | null;
   arweave?: { enabled: boolean; ok: boolean | null; problem: string | null; lastErrorCode: string | null } | null;
   /** the verifier's cluster and relay status (no balances, no keys) */

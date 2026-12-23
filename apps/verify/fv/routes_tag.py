@@ -163,6 +163,8 @@ def _land_tap(request: Request, conn, settings: Settings, *, uid: str | None, ct
         if token:
             out["tapToken"] = token
         return JSONResponse(out)
+    if chk.recheck:
+        return _to_web(settings, error="failed")       # "says nothing about the bottle, hold your phone to the seal again"
     if tap is None:
         return _to_web(settings, error="not_recognised" if any((uid, ctr, cmac, picc_data, enc)) else None)
     return _to_web(settings, tap=tap["id"], k=token)

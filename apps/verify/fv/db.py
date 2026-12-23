@@ -9,7 +9,7 @@ import json
 import re
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -17,7 +17,7 @@ from fv.proof import passport_after_scan
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 TABLES = ("passports", "seals", "events", "attesters", "nonces", "taps", "sim_tags", "media", "escrow_orders", "chain_state",
-          "arweave_queue", "relay_tx", "relay_budget", "market_requests", "sealings", "pass_log")
+          "arweave_queue", "relay_tx", "relay_budget", "market_requests", "sealings", "pass_log", "backup_log")
 ORDER_RELEASED, ORDER_DISPUTE = 5, 7   # escrow ORDER_STATE_*
 ORIGIN_CHAIN, ORIGIN_OWN = "chain", "own"   # passports.origin
 
@@ -32,7 +32,7 @@ class Database:
 
     def init(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.connect() as conn:
+        with closing(self.connect()) as conn:                  # the last one to close leaves a single file (fv.repair moves it)
             schema = SCHEMA_PATH.read_text(encoding="utf-8")
             conn.executescript(schema)
             migrate(conn, schema)
@@ -65,9 +65,10 @@ def migrate(conn: sqlite3.Connection, schema: str) -> None:
       * relay_tx.earlier_sigs (the attempts a row sent and gave up on; none for rows of an earlier P1 build),
       * passports.chain_copy (is this pass copied to Solana? 0 for every pass that was there before the column),
       * passports.origin ('chain' for every pass that was there before the column), concentration and volume_ml,
-      * seals.key_no and taps.key_no (every chip from before the columns has key 1).
-    New tables (relay_tx, relay_budget: the public-record relay; market_requests, sealings, pass_log) otherwise need nothing
-    here: schema.sql creates them with CREATE TABLE IF NOT EXISTS before this runs. An index on a column added here has to be
+      * seals.key_no and taps.key_no (every chip from before the columns has key 1),
+      * seals.key_check (set by the next genuine tap of each seal) and seals.recheck (set only by a restore, fv.repair).
+    New tables (relay_tx, relay_budget: the public-record relay; market_requests, sealings, pass_log, backup_log) otherwise need
+    nothing here: schema.sql creates them with CREATE TABLE IF NOT EXISTS before this runs. An index on a column added here has to be
     made here too: schema.sql runs first, when an older database doesn't have the column yet. Idempotent; a no-op on a fresh
     database.
     """
@@ -75,8 +76,10 @@ def migrate(conn: sqlite3.Connection, schema: str) -> None:
     for col, decl in (("adopt_hash", "TEXT"), ("adopted_at", "INTEGER"), ("key_no", "INTEGER NOT NULL DEFAULT 1")):
         if col not in cols:
             conn.execute(f"ALTER TABLE taps ADD COLUMN {col} {decl}")
-    if "key_no" not in {r["name"] for r in conn.execute("PRAGMA table_info(seals)").fetchall()}:
-        conn.execute("ALTER TABLE seals ADD COLUMN key_no INTEGER NOT NULL DEFAULT 1")
+    seal_cols = {r["name"] for r in conn.execute("PRAGMA table_info(seals)").fetchall()}
+    for col, decl in (("key_no", "INTEGER NOT NULL DEFAULT 1"), ("key_check", "TEXT"), ("recheck", "INTEGER NOT NULL DEFAULT 0")):
+        if col not in seal_cols:
+            conn.execute(f"ALTER TABLE seals ADD COLUMN {col} {decl}")
     relay_cols = {r["name"] for r in conn.execute("PRAGMA table_info(relay_tx)").fetchall()}
     for col in ("server_pubkey", "earlier_sigs"):
         if col not in relay_cols:
@@ -248,8 +251,13 @@ def insert_seal(conn, *, uid_hash: str, uid_hex: str, serial: str, kind: int, ke
                  (uid_hash.lower(), uid_hex.upper(), serial, kind, key_no, last_counter, attached_at))
 
 
-def advance_seal_counter(conn, uid_hash: str, counter: int) -> None:
-    conn.execute("UPDATE seals SET last_counter=? WHERE uid_hash=? AND last_counter<?", (counter, uid_hash.lower(), counter))
+def advance_seal_counter(conn, uid_hash: str, counter: int, key_check: str) -> None:
+    conn.execute("UPDATE seals SET last_counter=?, key_check=? WHERE uid_hash=? AND last_counter<?", (counter, key_check, uid_hash.lower(), counter))
+
+
+def catch_up_seal(conn, uid_hash: str, counter: int) -> None:
+    """The first tap after a restore: its counter is the lowest that counts from now on (seals.recheck)."""
+    conn.execute("UPDATE seals SET last_counter=?, recheck=0 WHERE uid_hash=?", (counter, uid_hash.lower()))
 
 
 def mark_seal_dead(conn, uid_hash: str) -> None:

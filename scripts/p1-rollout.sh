@@ -13,7 +13,7 @@
 # the owner is German, comments are English. Secrets never reach the screen, a command line or a file outside a private
 # temp dir (mode 700) that the EXIT trap deletes on every exit path: they go to Railway with
 # `railway variable set NAME --stdin`, and `railway variable list --json`, which carries raw values, is only ever piped
-# into the helper `vars` below, which prints derived facts (on/off, present/absent, a public key).
+# into the helper `vars` below, which prints derived facts (on/off, present/absent, a public key, Railway's two ids).
 #
 # Tools on PATH: git, python3, curl, tar, node/npx, railway, vercel, gh, the Solana CLI and anchor. The default
 # folders of the Solana and Rust installers are added when solana or anchor is missing.
@@ -115,6 +115,9 @@ BUFFER_HEADER_BYTES=37            # upgradeable loader buffer header (the upgrad
 HOLDER_CONFIG_BYTES=227           # 8 + HolderConfig::INIT_SPACE (programs/flacon/src/state.rs)
 HOLDING_BYTES=229                 # 8 + Holding::INIT_SPACE
 MAX_SERVER_KEYS=8                 # Registry.server_keys max_len
+# How Railway runs the verifier, stored on the service by step deploy (railway_settings). railway.json says the same, but
+# Railway reads that file only until 2027-01-01; apps/verify/tests/test_deploy_config.py compares the two.
+SERVICE_SETTINGS='{"healthcheckPath":"/health","healthcheckTimeout":120,"restartPolicyType":"ON_FAILURE","restartPolicyMaxRetries":5}'
 
 LOCAL=0
 if [[ ${FV_ROLLOUT_LOCAL:-0} == 1 ]]; then LOCAL=1; fi
@@ -245,6 +248,8 @@ def cmd_vars():
     print("cluster=" + safe(v.get("FV_CLUSTER"), r"[a-z]{1,16}"))
     print("program_id=" + safe(v.get("FV_PROGRAM_ID"), B58_RE + r"{32,44}"))
     print("server_key_id=" + safe(v.get("FV_SERVER_KEY_ID"), r"\d{1,3}"))
+    for name, key in (("RAILWAY_SERVICE_ID", "service_id"), ("RAILWAY_ENVIRONMENT_ID", "environment_id")):   # not secret
+        print(key + "=" + safe(v.get(name), r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))
 
 def cmd_keypair_part():
     """argv: FILE seed|pub|check. seed (hex, only into a pipe), pub (hex) or nothing; exit 3 if not a keypair."""
@@ -617,6 +622,17 @@ railway_secret() {
       "Prüfen, ob 'railway login' geklappt hat, dann nochmal starten."
 }
 
+# railway_settings: stores SERVICE_SETTINGS on the service with Railway's public API. serviceInstanceUpdate takes build and
+# deploy settings of one service and nothing else: it deletes nothing and starts no deployment, the next one uses them.
+# The ids come with the variables, so this is the service and the environment `railway up` deploys to. Returns non-zero
+# when an id is missing or Railway refuses.
+railway_settings() {
+  [[ ${#RV[service_id]} == 36 && ${#RV[environment_id]} == 36 ]] || return 1
+  railway api --variables "{\"serviceId\":\"${RV[service_id]}\",\"environmentId\":\"${RV[environment_id]}\",\"input\":$SERVICE_SETTINGS}" \
+    'mutation serviceInstanceUpdate($serviceId: String!, $environmentId: String!, $input: ServiceInstanceUpdateInput!) { serviceInstanceUpdate(serviceId: $serviceId, environmentId: $environmentId, input: $input) }' \
+    >/dev/null
+}
+
 # run_logged <label> <command...>: logs the tool's output (RPC URL redacted) and records its transaction signatures.
 # The owner reads German: the tool's own text (English, warnings such as Anchor's deprecation notice) stays in the
 # log, and only when the tool fails do its last lines appear, to send to Claude.
@@ -670,7 +686,7 @@ clip() {   # <text> <max>: at most <max> characters, cut at a word boundary, wit
 }
 
 step_deploy() {
-  local verifier_live=0
+  local verifier_live=0 settings_open=0
   if (( ! LOCAL )); then need railway vercel gh tar; fi
   title "Prüfungen"
   if (( ! LOCAL )); then check_main; fi
@@ -702,7 +718,8 @@ step_deploy() {
     if (( verifier_live )); then
       say "1. Verifier: läuft schon mit $(short $SHA), wird übersprungen."
     else
-      say "1. Verifier: FV_BUILD_SHA=$(short $SHA) setzen, hochladen (railway up), warten bis /health ihn meldet (bis $(( WAIT_S / 60 )) Min.)."
+      say "1. Verifier: FV_BUILD_SHA=$(short $SHA), Dockerfile und Einstellungen bei Railway speichern, hochladen (railway up),"
+      say "   warten bis /health ihn meldet (bis $(( WAIT_S / 60 )) Min.)."
     fi
     say "2. Web-App: Export von $(short $SHA) zu Vercel (production), dann prüfen, ob $WEB_URL antwortet."
     say "Das Relay bleibt aus."
@@ -716,8 +733,9 @@ step_deploy() {
   else
     if (( ! verifier_live )); then
       title "Verifier"
-      railway variable set FV_BUILD_SHA="$SHA" --service verify --skip-deploys >/dev/null \
-        || die "Railway hat FV_BUILD_SHA nicht gespeichert." "Gleich nochmal starten."
+      railway variable set FV_BUILD_SHA="$SHA" RAILWAY_DOCKERFILE_PATH=Dockerfile.verify --service verify --skip-deploys >/dev/null \
+        || die "Railway hat FV_BUILD_SHA und RAILWAY_DOCKERFILE_PATH nicht gespeichert." "Gleich nochmal starten."
+      railway_settings || settings_open=1   # not a reason to stop: the wait below checks /health itself
       say "Lade den Verifier hoch, Railway baut danach ein paar Minuten …"
       railway up --service verify --detach --ci || die "Das Hochladen zu Railway ist fehlgeschlagen." "Gleich nochmal starten."
       say "Warte, bis $VERIFY_URL den neuen Stand meldet …"
@@ -751,6 +769,11 @@ step_deploy() {
   fi
   say "Für einen neuen Stand war das alles. Die Schritte chain und relay braucht nur, wer Pässe auf Solana kopieren will"
   say "(docs/deploy.md, Public record relay)."
+  if (( settings_open )); then
+    say ""
+    warn "Railway hat die Einstellungen des Verifiers nicht gespeichert (Prüfung unter /health, Neustart nach einem Absturz)."
+    say "  Der neue Stand läuft trotzdem. Bitte Claude Bescheid geben (docs/deploy.md, Verifier)."
+  fi
 }
 
 # ---------------------------------------------------------------------------------------------------------------------

@@ -2,9 +2,9 @@
 """
 Fake railway, vercel, gh, solana, solana-keygen, anchor and npx for tests/p1-rollout.ts.
 
-One JSON world (FAKE_STATE) models Railway's variables and deployment, the devnet programs (their bytes live in
-<state dir>/chain/<id>.bin), the registry, HolderConfig and Holdings, balances and the CI runs; the test's HTTP server
-serves /health from the same file. Every call is appended to FAKE_CALLS as one line "<tool> <argv...>", so values sent
+One JSON world (FAKE_STATE) models Railway's variables, service settings and deployment, the devnet programs (their bytes
+live in <state dir>/chain/<id>.bin), the registry, HolderConfig and Holdings, balances and the CI runs; the test's HTTP
+server serves /health from the same file. Every call is appended to FAKE_CALLS as one line "<tool> <argv...>", so values sent
 on stdin never appear there. A call this file does not model exits 97 ("fake: unexpected ..."), so a change to
 scripts/p1-rollout.sh cannot quietly reach a path the test does not model. Only reads leave the world file unchanged.
 "railway-standin" is the same Railway model as a rehearsal's stand-in (FV_ROLLOUT_RAILWAY): it names itself as one in
@@ -138,6 +138,13 @@ def redeploy(s):
     ver["deploys"] += 1
 
 
+# The call that stores settings of one service, and the fields its input has (docs.railway.com, API: Manage services).
+SERVICE_UPDATE = ("mutation serviceInstanceUpdate($serviceId: String!, $environmentId: String!, $input: ServiceInstanceUpdateInput!) "
+                  "{ serviceInstanceUpdate(serviceId: $serviceId, environmentId: $environmentId, input: $input) }")
+SERVICE_INPUT = {"buildCommand", "rootDirectory", "healthcheckPath", "healthcheckTimeout", "region", "numReplicas", "restartPolicyType",
+                 "restartPolicyMaxRetries", "cronSchedule", "sleepApplication", "dockerfilePath", "watchPatterns"}
+
+
 def railway(args, standin=False):
     s = load()
     if args == ["whoami"]:
@@ -172,12 +179,29 @@ def railway(args, standin=False):
         save(s)
         print("Set variables " + ", ".join(p.partition("=")[0] for p in pos))
         return
+    if args[:1] == ["api"]:
+        pos, kv, flags = opts(args[1:], {"--variables"})
+        if pos != [SERVICE_UPDATE] or flags:
+            unexpected()
+        v = json.loads(kv["--variables"])
+        if set(v) != {"serviceId", "environmentId", "input"} or not set(v["input"]) <= SERVICE_INPUT:
+            unexpected()
+        ids = (s["vars"].get("RAILWAY_SERVICE_ID"), s["vars"].get("RAILWAY_ENVIRONMENT_ID"))
+        if s["railway"].get("apiFails") or (v["serviceId"], v["environmentId"]) != ids:
+            fail('{"errors":[{"message":"Not Authorized"}],"data":null}')
+        s["service"].update(v["input"])
+        save(s)
+        print('{"data":{"serviceInstanceUpdate":true}}')
+        return
     if args[:1] == ["up"]:
         pos, kv, flags = opts(args[1:], {"--service"})
         if pos or kv.get("--service") != "verify" or flags != {"--detach", "--ci"}:
             unexpected()
         if s["railway"].get("upFails"):
             fail("Failed to upload")
+        # Railway as it is from 2027-01-01: railway.json is not read. The builder takes the file this variable names, else
+        # one called Dockerfile, which the repo does not have, and what it builds then is not the verifier.
+        s["verifier"]["down"] = s["vars"].get("RAILWAY_DOCKERFILE_PATH") != "Dockerfile.verify"
         s["verifier"]["p1"] = True
         redeploy(s)
         save(s)

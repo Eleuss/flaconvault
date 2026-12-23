@@ -25,7 +25,10 @@ Read these before setting any variable.
 
 ## Verifier (Railway)
 
-- Build: `Dockerfile.verify` at the repo root (`railway.json` sets the builder and the `/health` healthcheck). The build context is the repo root.
+- Build: `Dockerfile.verify` at the repo root, which is also the build context. By itself Railway builds only a file named Dockerfile, so the service variable `RAILWAY_DOCKERFILE_PATH` names ours.
+- Settings of the service: Railway puts a new version online once `/health` answers (within 120 seconds), keeps checking it, and restarts the verifier after a crash, at most 5 times.
+- `zsh scripts/p1-rollout.sh deploy` stores that variable and these settings at Railway before every upload. `railway.json` says the same, but Railway reads that file only until 2027-01-01. To set them by hand, use the service's Settings in Railway's dashboard.
+- Do not use `railway config apply` for this. It applies one file to the whole project and can delete what that file leaves out, the volume with the database included.
 - Volume: mount a persistent volume at `/data` (SQLite at `/data/flaconvault.db`, media at `/data/media`; both are set in the Dockerfile). The container starts as root only to hand `/data` to the unprivileged user `fv` (uid 10001) on its first start (`apps/verify/docker-entrypoint.sh`); uvicorn and the Irys sidecar run as `fv`.
 - Startup refuses forgeable settings (factory keys or an all-zero master key with the simulator off, the simulator with real keys) with one clear error: check `railway logs` if a deploy does not come up.
 - Service variables:
@@ -41,6 +44,7 @@ Read these before setting any variable.
 | `FV_SERVER_KEY_ID` | the key id registered for that public key | must match the on-chain registry entry |
 | `FV_ADMIN_TOKEN` | **secret**, e.g. `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` | `x-admin-token` for `POST /api/reconcile`, `GET /api/admin/status`, `POST /api/admin/purge-seed` and `POST /api/dev/reset` (simulator only: it wipes and reseeds the database). While it is empty all of them answer 403, the reset included; the background reconcile loop runs anyway |
 | `FV_BUILD_SHA` | `git rev-parse HEAD` of the deployed commit, set before every deploy | shown as `build` by `GET /health`. A `railway up` upload carries no commit, so set it right before each `railway up` (see Deploying). `RAILWAY_GIT_COMMIT_SHA` (set only by Railway's GitHub deploys, which this project does not use) counts only while `FV_BUILD_SHA` is unset |
+| `RAILWAY_DOCKERFILE_PATH` | `Dockerfile.verify` | read by Railway's builder, not by the verifier. Set together with `FV_BUILD_SHA` (see Deploying) |
 | `FV_MARKET_KEYS` | empty until sealing is switched on, then `1:<public key of the marketplace, 64 hex characters>` | not a secret; the private half stays with the marketplace ([`sealing-api.md`](sealing-api.md)). Empty: `/api/sealing/…` answers 503 `sealing_off`. This is also the way to stop sealing at once |
 | `FV_SEALS_PER_DAY` | `100` (default) | sealings in 24 hours, the finished and the open ones. `0`: nothing can be sealed. There is no setting for "no limit" |
 | `FV_CHANGES_PER_DAY` | `5` (default) | corrections and closings of passes in 24 hours, together. `0`: nothing can be corrected or closed |
@@ -300,8 +304,9 @@ The commands it runs, the reference:
 git status --short                              # must print nothing: the upload is the working tree
 SHA=$(git rev-parse HEAD)                       # a commit that passed CI
 
-# verifier (Railway) first: record the commit for /health, then upload the tree (builds Dockerfile.verify, railway.json)
-railway variable set FV_BUILD_SHA="$SHA" --service verify --skip-deploys
+# verifier (Railway) first: record the commit for /health, name the Dockerfile, then upload the tree
+# (in between, the script stores the settings of the service again: see "Verifier (Railway)" above)
+railway variable set FV_BUILD_SHA="$SHA" RAILWAY_DOCKERFILE_PATH=Dockerfile.verify --service verify --skip-deploys
 railway up --service verify --detach --ci       # --detach returns after the upload; it does not wait for the build
 railway logs --service verify --build           # build output; without --build: the runtime logs (startup refusals)
 # waits until /health reports $SHA (the old deployment answers until then), then checks ok, key and simulator off

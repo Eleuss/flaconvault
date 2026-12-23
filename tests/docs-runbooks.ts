@@ -85,7 +85,7 @@ describe("runbooks match the code", () => {
     const deploy = read("docs/deploy.md");
     expect(deploy).to.match(/\*\*not\*\* connected to GitHub/);
     expect(deploy).to.match(/vercel --cwd "\$D" --prod --yes/).and.to.match(/git archive "\$SHA"/);
-    expect(deploy).to.match(/railway variable set FV_BUILD_SHA="\$SHA" --service verify --skip-deploys/);
+    expect(deploy).to.match(/railway variable set FV_BUILD_SHA="\$SHA" RAILWAY_DOCKERFILE_PATH=Dockerfile\.verify --service verify --skip-deploys/);
     expect(deploy).to.match(/railway up --service verify --detach --ci/);
   });
 

@@ -577,8 +577,8 @@ The image also carries `docs/seed` (never loaded with the simulator and `FV_SEED
 leftover seed rows and `POST /api/admin/purge-seed` recognise demo rows by it.
 
 Railway is not connected to GitHub: a push deploys nothing. The verifier is deployed by hand with `railway up` from a
-clean checkout of a commit that passed CI, after setting `FV_BUILD_SHA` to that commit
-([`docs/deploy.md`](../../docs/deploy.md#deploying)).
+clean checkout of a commit that passed CI, after setting `FV_BUILD_SHA` to that commit and `RAILWAY_DOCKERFILE_PATH` to
+`Dockerfile.verify` ([`docs/deploy.md`](../../docs/deploy.md#deploying)).
 
 ### Backup and repairs
 

@@ -55,7 +55,7 @@ export function PassportOrders({ serial }: { serial: string }) {
   return (
     <div className="page-in container-page py-10">
       <p className="eyebrow"><Link href="/market" className="hover:text-ink">Market</Link> · {serial}</p>
-      <h1 className="mt-3 font-serif text-4xl">Orders for {serial}</h1>
+      <h1 className="mt-3 headline text-4xl">Orders for {serial}</h1>
       {error && <p role="alert" className="mt-4 rounded-xl border border-bad/40 px-4 py-3 text-sm text-bad">{error}</p>}
       {orders.length === 0 ? (
         <div className="card mt-8 p-5 text-sm">
@@ -240,7 +240,7 @@ export function OrderDetail({ orderPda }: { orderPda: string }) {
       <p className="eyebrow"><Link href="/market" className="hover:text-ink">Market</Link>{serial ? <> · <Link href={marketPassportPath(serial)} className="hover:text-ink">{serial}</Link></> : null} · order {short(orderPda)}</p>
       <div className="mt-3 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="font-serif text-4xl">{title}</h1>
+          <h1 className="headline text-4xl">{title}</h1>
           {passport && serial && <p className="mt-2 text-sm text-muted">Grade {gradeLetter(passport.void ? 4 : passport.grade)} · {passport.stats.scanCount} scans · seal {passport.sealStatus === "INTACT" ? "responding" : passport.sealStatus === "NO_RESPONSE" ? "not responding" : "opened"} · <Link href={passportPath(serial)} className="link">View passport</Link></p>}
         </div>
         {passport && <GradeMark grade={passport.void ? 4 : passport.grade} />}

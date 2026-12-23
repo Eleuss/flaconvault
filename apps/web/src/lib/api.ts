@@ -36,6 +36,8 @@ export interface Passport {
   seals: PassportSeal[]; sealStatus: "INTACT" | "NO_RESPONSE" | "OPENED";
   stats: PassportStats;
   latest: PassportLatest | null; events: PassportEvent[];
+  /** a sample without a real bottle behind it (absent on older verifiers) */
+  example?: boolean;
 }
 export interface PassportListItem { serial: string; brand: string; name: string; grade: number; void: boolean; scanCount: number; lastEventTs: number | null }
 export interface Attester {

@@ -12,14 +12,6 @@ const callback = (name: string): string => {
   return m[1];
 };
 
-test("the page asks /health once per page load whether the verifier has the public record, and the relay path needs a yes", () => {
-  // one request at mount (no dependencies), whose answer decides the path; nothing re-asks it later
-  assert.match(source, /useEffect\(\(\) => \{\s*let alive = true;\s*verifierHasPublicRecord\(PUBLIC_VERIFY_URL\)\.then\(\(yes\) => \{ if \(alive\) setPublicRecord\(yes\); \}\);\s*return \(\) => \{ alive = false; \};\s*\}, \[\]\);/);
-  assert.equal(source.match(/verifierHasPublicRecord\(/g)?.length, 1);
-  assert.match(source, /useState<boolean \| null>\(null\)/);
-  assert.match(source, /scanPath\(\{ certified, flow: params\.get\("flow"\), tier, role, step, txSig, publicRecord \}\)/);
-});
-
 test("the relay button, its place note and its order note only under `relay`; the wallet flow keeps its own place note", () => {
   // the place note of the consumer path ("the place stays in FlaconVault's own database") needs `relay`
   assert.match(source, /\{relay \? PLACE_NOTE : WALLET_PLACE_NOTE\}/);
@@ -28,17 +20,21 @@ test("the relay button, its place note and its order note only under `relay`; th
   assert.equal(source.match(/requestSignature\("relay"\)/g)?.length, 1, "one relay button");
   assert.match(source, /\{relay && \(role === Role\.SELLER \|\| role === Role\.BUYER\) && <p role="note"/);
   // and the request itself is never made without it
-  assert.match(source, /if \(anchor === "relay" && !relay\) return;/);
+  assert.match(source, /if \(!tag \|\| !session \|\| fill == null \|\| \(anchor === "relay" && !relay\)\) return;/);
   assert.match(source, /anchor: anchor === "relay" \? "relay" : undefined,/);
 });
 
-test("the record step: polling that ends without a terminal record leaves only its text, never a spinner for good", () => {
-  assert.match(source, /onEnd: \(end, e\) => \{ setRecord\(null\); setRecordGone\(recordStatusAfterPoll\(end, e\)\); \},/);
-  assert.doesNotMatch(source, /onStop:/);
-  // the pending line and the text are never shown together
-  assert.match(source, /\{record && <RecordLine record=\{record\} serial=\{verify\.serial\} \/>\}/);
-  assert.match(source, /\{!record && !recordGone && <p className="text-sm text-muted">\{NOT_SAVED\}<\/p>\}/);
-  assert.match(source, /\{!record && recordGone && <p className="text-sm text-muted">\{recordGone\}<\/p>\}/);
+test("a fill level is never saved that nobody has set", () => {
+  // no preset, emptied again for the next scan, and all three buttons that send a check wait for it
+  assert.match(source, /useState<number \| null>\(null\);\n  const params/);
+  assert.match(callback("startSession"), /setFill\(null\)/);
+  assert.equal(source.match(/onClick=\{\(\) => requestSignature\([^}]*\)\} disabled=\{[^}]*fill == null\}/g)?.length, 3);
+  assert.equal(source.match(/requestSignature\("(?:relay|wallet)"\)/g)?.length, 3);
+});
+
+test("the last step says 'saved' only when the verifier names an entry, and never waits for a chain", () => {
+  assert.match(source, /\{savedInHistory\(verify\.record\) \? SAVED : NOT_SAVED\}/);
+  assert.doesNotMatch(source, /verifierHasPublicRecord|startRecordPoll|TestPhaseNotice/);
 });
 
 test("New scan: the finished scan stays until the new session is there; a failed start goes to the session step", () => {

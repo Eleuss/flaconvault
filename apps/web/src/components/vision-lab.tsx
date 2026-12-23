@@ -142,7 +142,7 @@ export function VisionLab() {
         <p className="text-xs text-muted">{status}</p>
 
         <section className="card p-4">
-          <p className="flex items-center gap-2 text-sm font-medium"><FlaskConical className="h-4 w-4 text-amber" aria-hidden /> Test image (no hardware)</p>
+          <p className="flex items-center gap-2 text-sm font-medium"><FlaskConical className="h-4 w-4 text-link" aria-hidden /> Test image (no hardware)</p>
           <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
             <label className="flex items-center gap-2"><input type="checkbox" checked={synth.decisive} onChange={(e) => setSynth({ ...synth, decisive: e.target.checked })} /> 40 °C triggered</label>
             <label className="flex items-center gap-2"><input type="checkbox" checked={synth.humidity} onChange={(e) => setSynth({ ...synth, humidity: e.target.checked })} /> Humidity pink</label>
@@ -162,13 +162,13 @@ export function VisionLab() {
         </section>
 
         <section className="card p-4">
-          <p className="flex items-center gap-2 text-sm font-medium"><Upload className="h-4 w-4 text-amber" aria-hidden /> Photo of the card</p>
+          <p className="flex items-center gap-2 text-sm font-medium"><Upload className="h-4 w-4 text-link" aria-hidden /> Photo of the card</p>
           <input type="file" accept="image/*" capture="environment" onChange={(e) => onFile(e.target.files?.[0])} className="mt-3 block w-full text-xs text-muted file:mr-3 file:rounded-full file:border file:border-line file:bg-surface file:px-3 file:py-1.5 file:text-xs file:text-ink" />
           <p className="mt-2 text-xs text-muted">Photograph the card in its holder, flat and from above. To test a trigger with a printed card (<code className="mono">docs/card/Einlegekarte_RevC.pdf</code>, 100 %), black out a field with a marker or colour the humidity dot pink.</p>
         </section>
 
         <section className="card p-4">
-          <p className="flex items-center gap-2 text-sm font-medium"><Camera className="h-4 w-4 text-amber" aria-hidden /> Live camera</p>
+          <p className="flex items-center gap-2 text-sm font-medium"><Camera className="h-4 w-4 text-link" aria-hidden /> Live camera</p>
           <video ref={video} playsInline muted className={`mt-3 w-full rounded-lg bg-line ${camOn ? "" : "hidden"}`} />
           <div className="mt-3 flex flex-wrap gap-2">
             {!camOn ? <button onClick={startCam} className="btn-outline btn-sm">Start camera</button> : (
@@ -209,7 +209,7 @@ export function VisionLab() {
               {HEAT_FIELDS_C.map((c, i) => {
                 const f = reading.heatFields[i];
                 return (
-                  <div key={c} className={`rounded-lg border px-2 py-2 text-center text-xs tabular ${i === 4 ? "border-amber" : "border-line"} ${f?.level === 1 ? "bg-ink text-bg" : "bg-surface text-muted"}`}>
+                  <div key={c} className={`rounded-lg border px-2 py-2 text-center text-xs tabular ${i === 4 ? "border-ink" : "border-line"} ${f?.level === 1 ? "bg-ink text-bg" : "bg-surface text-muted"}`}>
                     <div>{c} °C</div>
                     <div className="mt-1 opacity-70">{f ? `${Math.round(f.confidence * 100)} %` : "–"}</div>
                   </div>

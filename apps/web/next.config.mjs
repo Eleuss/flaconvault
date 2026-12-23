@@ -7,8 +7,10 @@ export const workspaceRoot = path.resolve(path.dirname(fileURLToPath(import.meta
 /**
  * Security headers. Enforced: no framing anywhere (X-Frame-Options + CSP frame-ancestors), nosniff, a referrer policy
  * and camera only for this origin. The full Content-Security-Policy runs in report-only mode first: it lists what the
- * app really loads (wallet adapters, WalletConnect relay, Solana RPC, the verifier, the Irys/Arweave gateway, the
- * OpenCV worker with WebAssembly) so violations show up in the browser console before it is enforced.
+ * app really loads, so violations show up in the browser console before it is enforced. The seal check and the pass
+ * pages need this site, the verifier and (to compare a copy) the Solana RPC. What the expert pages add (wallet
+ * adapters, WalletConnect relay, the Irys/Arweave gateway, the OpenCV worker with WebAssembly) is listed only while
+ * NEXT_PUBLIC_EXPERT_PAGES is on; the calibration page of the simulator needs the worker as well.
  */
 const originOf = (u) => {
   try { return new URL(u).origin; } catch { return null; }
@@ -24,25 +26,28 @@ export function contentSecurityPolicy(env = process.env) {
   const verify = originOf(env.NEXT_PUBLIC_VERIFY_URL ?? "http://localhost:8787");
   const rpc = env.NEXT_PUBLIC_SOLANA_RPC ?? "https://api.devnet.solana.com";
   const dev = env.NODE_ENV !== "production";
-  const walletConnect = [
+  const expert = env.NEXT_PUBLIC_EXPERT_PAGES === "true";
+  const vision = expert || env.NEXT_PUBLIC_DEV_SIMULATOR === "true";
+  const walletConnect = !expert ? [] : [
     "https://*.walletconnect.com", "https://*.walletconnect.org", "wss://*.walletconnect.com", "wss://*.walletconnect.org",
     "https://*.reown.com", "wss://*.reown.com", "https://*.web3modal.org", "https://*.web3modal.com",
   ];
-  const arweave = ["https://gateway.irys.xyz", "https://arweave.net", "https://*.arweave.net"];
+  const arweave = expert ? ["https://gateway.irys.xyz", "https://arweave.net", "https://*.arweave.net"] : [];
   const list = (...xs) => [...new Set(xs.flat().filter(Boolean))].join(" ");
   return [
     `default-src 'self'`,
-    // Next.js inline bootstrap scripts (no nonces in this app); OpenCV.js needs WebAssembly and embind's new Function()
-    `script-src ${list("'self'", "'unsafe-inline'", "'unsafe-eval'", "'wasm-unsafe-eval'")}`,
-    `worker-src ${list("'self'", "blob:")}`,
+    // Next.js inline bootstrap scripts (no nonces in this app); OpenCV.js needs WebAssembly and embind's new Function(),
+    // and `next dev` evaluates its modules
+    `script-src ${list("'self'", "'unsafe-inline'", (vision || dev) && "'unsafe-eval'", vision && "'wasm-unsafe-eval'")}`,
+    `worker-src ${list("'self'", vision && "blob:")}`,
     `style-src ${list("'self'", "'unsafe-inline'")}`,
     // fonts are self-hosted (next/font); the WalletConnect modal brings its own
-    `font-src ${list("'self'", "data:", "https://fonts.reown.com")}`,
-    `img-src ${list("'self'", "data:", "blob:", arweave, walletConnect.filter((x) => x.startsWith("https:")), "https://explorer-api.walletconnect.com")}`,
-    `media-src ${list("'self'", "blob:")}`,
+    `font-src ${list("'self'", "data:", expert && "https://fonts.reown.com")}`,
+    `img-src ${list("'self'", "data:", vision && "blob:", arweave, walletConnect.filter((x) => x.startsWith("https:")), expert && "https://explorer-api.walletconnect.com")}`,
+    `media-src ${list("'self'", vision && "blob:")}`,
     // ws://localhost:* — the Android Mobile Wallet Adapter talks to the wallet app over a local websocket
-    `connect-src ${list("'self'", verify, originOf(rpc), wsOriginOf(rpc), "https://api.devnet.solana.com", "wss://api.devnet.solana.com", walletConnect, arweave, "ws://localhost:*", "ws://127.0.0.1:*", dev && "http://localhost:*")}`,
-    `frame-src ${list("'self'", "https://verify.walletconnect.com", "https://verify.walletconnect.org", "https://secure.walletconnect.com", "https://secure.walletconnect.org", "https://*.reown.com")}`,
+    `connect-src ${list("'self'", verify, originOf(rpc), wsOriginOf(rpc), expert && ["https://api.devnet.solana.com", "wss://api.devnet.solana.com"], walletConnect, arweave, (expert || dev) && ["ws://localhost:*", "ws://127.0.0.1:*"], dev && "http://localhost:*")}`,
+    `frame-src ${list("'self'", expert && ["https://verify.walletconnect.com", "https://verify.walletconnect.org", "https://secure.walletconnect.com", "https://secure.walletconnect.org", "https://*.reown.com"])}`,
     `object-src 'none'`,
     `base-uri 'self'`,
     `form-action 'self'`,

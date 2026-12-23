@@ -1,14 +1,16 @@
 import Link from "next/link";
+import { CONTACT_URL, SEAL_EXPLAINED, SEAL_EXPLAINED_URL } from "@/lib/links";
 
 export function SiteFooter() {
   return (
-    <footer className="hairline mt-16">
-      <div className="container-page flex flex-col gap-2 py-8 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
-        <p>FlaconVault · Handling and provenance record for collectible perfume · Solana devnet</p>
-        <p className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <span>The chip verifies the seal. Solana keeps the history.</span>
-          <Link href="/privacy" className="link">Privacy</Link>
-        </p>
+    <footer className="mt-20 bg-surface">
+      <div className="container-wide flex flex-col gap-4 py-10 text-sm text-muted sm:flex-row sm:items-center sm:justify-between">
+        <nav aria-label="Footer" className="flex flex-wrap gap-x-6 gap-y-3">
+          <a href={SEAL_EXPLAINED_URL} className="hover:text-ink">{SEAL_EXPLAINED}</a>
+          <Link href="/privacy" className="hover:text-ink">Privacy</Link>
+          <a href={CONTACT_URL} className="hover:text-ink">Contact</a>
+        </nav>
+        <p>© {new Date().getFullYear()} FlaconVault</p>
       </div>
     </footer>
   );

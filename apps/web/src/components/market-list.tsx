@@ -95,7 +95,7 @@ export function MarketList() {
   return (
     <div className="page-in container-page py-10">
       <p className="eyebrow">Market · escrow in devnet USDC</p>
-      <h1 className="mt-3 font-serif text-4xl">Handover with escrow</h1>
+      <h1 className="mt-3 headline text-4xl">Handover with escrow</h1>
       <p className="mt-2 max-w-2xl text-sm text-muted">Listing → reservation (USDC in the vault) → shipping scan → shipped → receipt scan → release. Money only moves when the seller’s scan before shipping and the buyer’s scan after receipt agree.</p>
       {configOk === false && <p className="mt-4 rounded-xl border border-line px-4 py-3 text-sm text-muted">The market is not set up on this network yet.</p>}
       {error && <p role="alert" className="mt-4 rounded-xl border border-bad/40 px-4 py-3 text-sm text-bad">{error}</p>}
@@ -108,7 +108,7 @@ export function MarketList() {
       )}
 
       <section className="card mt-8 p-5">
-        <p className="flex items-center gap-2 text-sm font-medium"><Tag className="h-4 w-4 text-amber" aria-hidden /> Create listing (owner of the bottle)</p>
+        <p className="flex items-center gap-2 text-sm font-medium"><Tag className="h-4 w-4 text-link" aria-hidden /> Create listing (owner of the bottle)</p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <select value={form.serial} onChange={(e) => setForm({ ...form, serial: e.target.value })} className="rounded-full border border-line bg-surface px-3 py-1.5 text-sm">
             <option value="">— Choose passport —</option>

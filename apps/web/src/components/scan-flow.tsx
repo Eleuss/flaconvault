@@ -8,18 +8,17 @@ import { Indicator, Role, Tier, NONCE_TTL_S } from "@flaconvault/proof";
 import { combineReadings, type CardReading, type FrameLike, type HeatFieldsConfig } from "@flaconvault/vision";
 import { VisionClient, frameFromSource } from "@/vision/client";
 import { api, parseTagUrl, sha256Hex, signedAttester, signedScanSummary, uploadMediaOnce, verifyBody, type Preview, type Session, type SimTag, type TagParams, type UploadedMedia, type VerifyResult } from "@/lib/verify-api";
-import { adoptDeadline, scanSession, scanUrlFor, secondsLeft, sessionClock, tapHandoff, verifierHasPublicRecord, type SessionClock } from "@/lib/handoff";
+import { adoptDeadline, scanSession, scanUrlFor, secondsLeft, sessionClock, tapHandoff, type SessionClock } from "@/lib/handoff";
 import { buildRecordScanTx, flaconProgram, programId } from "@/lib/flacon";
 import { creatingSignature, sendAsV0 } from "@/lib/send-tx";
 import { AnchorRefused, anchorScan, needsOwnScanConfirmation } from "@/lib/anchor-scan";
-import { ADVANCED_INTRO, ADVANCED_PLACE_NOTE, WALLET_PLACE_NOTE, cameraOn, escrowScanWarning, initialRole, iosSignHint, partnerWalletGate, recordStatusAfterPoll, roleChoices, scanPath, stepAfterSessionStart, stepAfterVerify, timedStep, uncertifiedScanLink, type ScanStep } from "@/lib/scan-steps";
-import { ApiError, friendly } from "@/lib/errors";
-import { ADVANCED, NOT_SAVED, ORDER_SCAN_NOTE, PLACE_NOTE, SAVE_BUTTON, SAVING, asRecord, isTerminalRecord, scanRecordPollDelay, startRecordPoll, type PublicRecord } from "@/lib/public-record";
-import { PROGRAM_ID, PUBLIC_VERIFY_URL, WALLETCONNECT_PROJECT_ID } from "@/lib/config";
+import { ADVANCED_INTRO, ADVANCED_PLACE_NOTE, WALLET_PLACE_NOTE, cameraOn, escrowScanWarning, initialRole, iosSignHint, partnerWalletGate, roleChoices, scanPath, stepAfterSessionStart, stepAfterVerify, timedStep, uncertifiedScanLink, type ScanStep } from "@/lib/scan-steps";
+import { friendly } from "@/lib/errors";
+import { ADVANCED, NOT_SAVED, ORDER_SCAN_NOTE, PLACE_NOTE, SAVED, SAVE_BUTTON, SAVING, savedInHistory } from "@/lib/public-record";
+import { PROGRAM_ID, WALLETCONNECT_PROJECT_ID } from "@/lib/config";
 import { demoMode } from "@/lib/demo";
 import { effectiveVerdict, gradeLetter, gradeSentence, indicatorText, passportHref, roleLabel, short, txUrl, verdictText } from "@/lib/format";
 import { GradeMark, Lamp, Pill } from "./badges";
-import { RecordLine, TestPhaseNotice } from "./public-record";
 import { WalletButton } from "./wallet-button";
 import { isIOS, noInjectedWallet, resumeRef, resumeUrl, walletBrowseLinks } from "@/lib/wallet-links";
 import { WalletReadyState } from "@solana/wallet-adapter-base";
@@ -34,12 +33,12 @@ const nonceCode = (nonce: string) => nonce.replace(/^0x/, "").slice(0, 6).toUppe
 /** steps before the server signature, where a missing partner wallet still matters */
 const PRE_SIGNATURE: Step[] = ["session", "tap", "preview", "camera", "read"];
 
-/** `of`: 7 steps with the wallet (anchor transaction), 6 when the scan is saved to the public record. */
+/** `of`: 7 steps with the wallet (anchor transaction), 6 when the check is saved in the bottle's history. */
 function StepHeader({ n, of = 7, title, hint }: { n: number; of?: number; title: string; hint?: string }) {
   return (
     <div>
       <p className="eyebrow">Step {n} of {of}</p>
-      <h1 className="mt-2 font-serif text-3xl sm:text-4xl">{title}</h1>
+      <h1 className="mt-2 headline text-3xl sm:text-4xl">{title}</h1>
       {hint && <p className="mt-2 max-w-lg text-sm text-muted">{hint}</p>}
     </div>
   );
@@ -58,7 +57,8 @@ export function ScanFlow() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [frames, setFrames] = useState<{ img: FrameLike[]; blobs: Blob[]; mediaHash: string } | null>(null);
   const [reading, setReading] = useState<CardReading | null>(null);
-  const [fill, setFill] = useState(92);
+  /** null until somebody has set it: a preset would be saved as if it had been read off the bottle */
+  const [fill, setFill] = useState<number | null>(null);
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
@@ -72,9 +72,6 @@ export function ScanFlow() {
   const [country, setCountry] = useState("");
   const [verify, setVerify] = useState<VerifyResult | null>(null);
   const [txSig, setTxSig] = useState<string | null>(null);
-  /** relay path: the public record of the signed scan (polled on the record step), and why its status is gone */
-  const [record, setRecord] = useState<PublicRecord | null>(null);
-  const [recordGone, setRecordGone] = useState<string | null>(null);
   /** the signed scan came from a resume link (?resume=), and whether the user confirmed it is their own scan */
   const [resumedScan, setResumedScan] = useState(false);
   const [ownScan, setOwnScan] = useState(false);
@@ -114,22 +111,11 @@ export function ScanFlow() {
   /** certified flow: the partner wallet must be connected before the server signs (lib/scan-steps.ts) */
   const walletGate = partnerWalletGate(tier, role, { connected: wallet.connected && !!wallet.publicKey, ios, injectedWallet, walletConnect: !!WALLETCONNECT_PROJECT_ID });
   /**
-   * Does the verifier have the public record (its /health reports `relay`)? Asked once per page load; null until it
-   * answers, false when it has none or does not answer in time (lib/handoff.ts verifierHasPublicRecord).
+   * `relay`: the usual way, without a wallet: "Save to the bottle's history" (tier ≤ 2, owner/seller/buyer). The wallet
+   * flow stays under "Advanced"; certified scans and an order's shipping or receipt scan (the order page links with
+   * `flow=wallet`) keep it directly. `walletFlow`: this scan goes (or went) the wallet's way (lib/scan-steps.ts).
    */
-  const [publicRecord, setPublicRecord] = useState<boolean | null>(null);
-  useEffect(() => {
-    let alive = true;
-    verifierHasPublicRecord(PUBLIC_VERIFY_URL).then((yes) => { if (alive) setPublicRecord(yes); });
-    return () => { alive = false; };
-  }, []);
-  /**
-   * The consumer path: no wallet, "Save to the public record" (tier ≤ 2, owner/seller/buyer), only from a verifier
-   * with the public record. The wallet flow stays under "Advanced"; certified scans and an order's shipping or receipt
-   * scan (the order page links with `flow=wallet`) keep it directly, and so does every scan when the verifier has no
-   * public record. `walletFlow`: this scan goes (or went) the wallet's way (lib/scan-steps.ts).
-   */
-  const { relay, walletFlow } = scanPath({ certified, flow: params.get("flow"), tier, role, step, txSig, publicRecord });
+  const { relay, walletFlow } = scanPath({ certified, flow: params.get("flow"), tier, role, step, txSig });
   const totalSteps = walletFlow ? 7 : 6;
 
   /**
@@ -154,8 +140,7 @@ export function ScanFlow() {
   const startSession = useCallback(async () => {
     setError(null);
     const reset = () => {
-      setTag(null); setPreview(null); setFrames(null); setReading(null); setVerify(null); setTxSig(null);
-      setRecord(null); setRecordGone(null);
+      setTag(null); setPreview(null); setFrames(null); setReading(null); setFill(null); setVerify(null); setTxSig(null);
       // a resumed scan (?resume=) may have set tier and role: a new scan starts from the page's own defaults again
       setTierOverride(null); setRole(defaultRole); setNfcState(""); setDeadSerial("");
       setResumedScan(false); setOwnScan(false);
@@ -407,13 +392,12 @@ export function ScanFlow() {
 
   // ---- 6–7. bundle + signature -----------------------------------------
   /**
-   * "relay": the verifier signs the scan for the public record and its relayer sends it (no wallet, no attester).
-   * "wallet": today's signed scan, anchored by the connected wallet at the tx step.
+   * "relay": the verifier signs the check and keeps it in the bottle's history (no wallet, no attester).
+   * "wallet": the signed scan that the connected wallet anchors at the tx step.
    */
   const requestSignature = async (anchor: "relay" | "wallet") => {
-    if (!tag || !session) return;
-    // the relay button exists only while `relay` holds (a verifier with the public record): never ask without it
-    if (anchor === "relay" && !relay) return;
+    // both buttons wait for the fill level; the save button exists only while `relay` holds
+    if (!tag || !session || fill == null || (anchor === "relay" && !relay)) return;
     // a certified scan is signed for the connected wallet: without the partner wallet it would be refused (not_partner)
     if (anchor === "wallet" && walletGate) { setError(walletGate.text); return; }
     setBusy(anchor === "relay" ? "relay" : "verify"); setError(null);
@@ -431,12 +415,8 @@ export function ScanFlow() {
         serial: preview?.serial, country, city, attester: wallet.publicKey?.toBase58() ?? null, platform: platform(),
         anchor: anchor === "relay" ? "relay" : undefined,
       }));
-      const next = stepAfterVerify(anchor, v);
-      setVerify(v); setRecord(next === "record" ? asRecord(v.record) : null); setRecordGone(null);
-      // a VALID relay answer always goes to the record step (record null = nothing queued, e.g. a void passport: kept
-      // off chain); only a verifier without the public record (no `anchor` in the answer) signed a v1 scan for the
-      // tx step, which only a wallet can anchor, so it is not lost
-      setStep(next);
+      setVerify(v);
+      setStep(stepAfterVerify(anchor, v));
     } catch (e) {
       const text = friendly(e);
       setError(text);
@@ -446,24 +426,6 @@ export function ScanFlow() {
     }
     finally { setBusy(null); }
   };
-
-  // ---- record step: the public record (relay) ---------------------------
-  // 2 s for 2 minutes, then 10 s up to 10 minutes, until the record is terminal (spec §10.3); a 404
-  // (record_not_found) ends it with its message. Started once per signed scan. Polling that ends without a terminal
-  // record clears the pending line: only its text stays (lib/scan-steps.ts recordStatusAfterPoll).
-  useEffect(() => {
-    if (step !== "record" || !verify?.eventId || !verify.resumeToken) return;
-    const first = asRecord(verify.record);
-    if (!first || isTerminalRecord(first)) return;
-    const eventId = verify.eventId, token = verify.resumeToken;
-    return startRecordPoll({
-      load: async () => asRecord((await api.record(eventId, token)).record),
-      delay: scanRecordPollDelay,
-      onRecord: setRecord,
-      stopOn: (e) => e instanceof ApiError && e.status === 404,
-      onEnd: (end, e) => { setRecord(null); setRecordGone(recordStatusAfterPoll(end, e)); },
-    });
-  }, [step, verify]);
 
   // ---- anchor step: transaction -----------------------------------------
   const signed = signedAttester(verify);
@@ -575,9 +537,9 @@ export function ScanFlow() {
 
       {step === "session" && (
         <div>
-          <StepHeader n={1} of={totalSteps} title="Witness a scan" hint={walletFlow
+          <StepHeader n={1} of={totalSteps} title={walletFlow ? "Witness a scan" : "Check the bottle's condition"} hint={walletFlow
             ? "Tap, photo of the card, server signature, transaction. All in one 90-second session; the session code is overlaid on the photo."
-            : "Tap the seal, photograph the card, save the check to the public record. All in one 90-second session; the session code is overlaid on the photo."} />
+            : "Tap the seal, photograph the card, save the check to the bottle's history. All in one 90-second session; the session code is overlaid on the photo."} />
           {busy === "resume" ? (
             <p className="mt-6 flex items-center gap-2 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Loading the signed scan …</p>
           ) : (
@@ -596,7 +558,7 @@ export function ScanFlow() {
           <StepHeader n={2} of={totalSteps} title="Tap the seal" hint="The chip returns a URL with UID, counter and checksum. Only the server can verify the checksum." />
           <div className="mt-6 grid gap-6 md:grid-cols-2">
             <div className="card p-4">
-              <p className="flex items-center gap-2 text-sm font-medium"><Nfc className="h-4 w-4 text-amber" aria-hidden /> WebNFC (Android Chrome)</p>
+              <p className="flex items-center gap-2 text-sm font-medium"><Nfc className="h-4 w-4 text-link" aria-hidden /> WebNFC (Android Chrome)</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button onClick={startNfc} className="btn-outline btn-sm">Start NFC reading</button>
                 <button onClick={() => { nfcAbort.current?.abort(); setTag(null); setPreview(null); setStep("dead"); }} className="btn-outline btn-sm" title="Seal separated or removed — report as SEAL_DEAD"><ShieldOff className="h-3.5 w-3.5" aria-hidden /> Seal not responding</button>
@@ -605,7 +567,7 @@ export function ScanFlow() {
             </div>
             {demo && serverSim && (
               <div className="card p-4">
-                <p className="flex items-center gap-2 text-sm font-medium"><Zap className="h-4 w-4 text-amber" aria-hidden /> Inject a virtual tap</p>
+                <p className="flex items-center gap-2 text-sm font-medium"><Zap className="h-4 w-4 text-link" aria-hidden /> Inject a virtual tap</p>
                 <ul className="mt-3 divide-y divide-line">
                   {simTags.map((t) => (
                     <li key={t.uid} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm">
@@ -628,7 +590,7 @@ export function ScanFlow() {
           <StepHeader n={3} of={totalSteps} title="Seal checked" />
           <div className="mt-6 flex items-center gap-3">
             <Lamp tone={previewVerdict.tone} className="h-3.5 w-3.5" />
-            <p className={`font-serif text-3xl ${previewVerdict.tone === "ok" ? "text-ok" : previewVerdict.tone === "bad" ? "text-bad" : "text-warn"}`}>{previewVerdict.title}</p>
+            <p className={`headline text-3xl ${previewVerdict.tone === "ok" ? "text-ok" : previewVerdict.tone === "bad" ? "text-bad" : "text-warn"}`}>{previewVerdict.title}</p>
           </div>
           <p className="mt-2 max-w-lg text-sm text-muted">{previewVerdict.hint}</p>
           {preview.serial && <p className="mt-2 text-sm text-muted">Passport <span className="mono text-ink">{preview.serial}</span> · {preview.sealKind === 0 ? "Box seal" : "Neck seal"}</p>}
@@ -646,8 +608,8 @@ export function ScanFlow() {
           <div className="relative mt-6 overflow-hidden rounded-2xl border border-line bg-line">
             <video ref={video} playsInline muted className="block w-full" onPlaying={() => setCamReady(true)} onLoadedData={(e) => { if (e.currentTarget.videoWidth > 0) setCamReady(true); }} />
             <div className="pointer-events-none absolute inset-0">
-              <div className="absolute left-[10%] top-[18%] h-[64%] w-[80%] rounded-lg border-2 border-amber/80" />
-              <div className="absolute left-3 top-3 rounded-md bg-amber px-2 py-1 font-mono text-lg font-bold text-white">{session ? nonceCode(session.nonce) : ""}</div>
+              <div className="absolute left-[10%] top-[18%] h-[64%] w-[80%] rounded-lg border-2 border-white/80" />
+              <div className="absolute left-3 top-3 rounded-md bg-ink px-2 py-1 font-mono text-lg font-bold text-white">{session ? nonceCode(session.nonce) : ""}</div>
             </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-3">
@@ -685,9 +647,9 @@ export function ScanFlow() {
           {escrowWarning && busy !== "read" && <p role="note" className="mt-3 max-w-lg text-sm text-warn">{escrowWarning}</p>}
           <div className="mt-6 grid gap-4 sm:grid-cols-2">
             <label className="card block p-4 text-sm">
-              <span className="font-medium">Fill level {fill} %</span>
-              <input type="range" min={0} max={100} value={fill} onChange={(e) => setFill(+e.target.value)} className="mt-2 w-full" />
-              <span className="text-xs text-muted">Demo: slider. Later from the camera.</span>
+              <span className="font-medium">Fill level {fill == null ? "not set" : `${fill} %`}</span>
+              <input type="range" min={0} max={100} value={fill ?? 50} onChange={(e) => setFill(+e.target.value)} onPointerUp={(e) => setFill(+e.currentTarget.value)} className="mt-2 w-full accent-sage" />
+              <span className="text-xs text-muted">Move the slider to the level you see on the bottle.</span>
             </label>
             <div className="card p-4 text-sm">
               <label className="block">Role
@@ -705,14 +667,15 @@ export function ScanFlow() {
           </div>
           <div className="mt-6 flex flex-wrap gap-3">
             {relay ? (
-              <button onClick={() => requestSignature("relay")} disabled={busy !== null} className="btn">
+              <button onClick={() => requestSignature("relay")} disabled={busy !== null || fill == null} className="btn">
                 {busy === "relay" ? <><Loader2 className="h-4 w-4 animate-spin" aria-hidden /> {SAVING}</> : <>{SAVE_BUTTON} <ArrowRight className="h-4 w-4" aria-hidden /></>}
               </button>
             ) : (
-              <button onClick={() => requestSignature("wallet")} disabled={busy !== null || !!walletGate} className="btn">{busy === "verify" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null} Get signature <ArrowRight className="h-4 w-4" aria-hidden /></button>
+              <button onClick={() => requestSignature("wallet")} disabled={busy !== null || !!walletGate || fill == null} className="btn">{busy === "verify" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null} Get signature <ArrowRight className="h-4 w-4" aria-hidden /></button>
             )}
             {frames && <button onClick={() => setStep("camera")} disabled={busy !== null} className="btn-outline">Photograph again</button>}
           </div>
+          {fill == null && <p className="mt-3 text-sm text-muted">Set the fill level first.</p>}
           {relay && (role === Role.SELLER || role === Role.BUYER) && <p role="note" className="mt-3 max-w-lg text-sm text-muted">{ORDER_SCAN_NOTE}</p>}
           {relay && (
             // today's wallet flow, unchanged, for partners and wallet users (collapsed)
@@ -725,7 +688,7 @@ export function ScanFlow() {
               <p className="mt-1 text-xs text-muted">{ADVANCED_PLACE_NOTE}</p>
               <div className="mt-3 flex flex-wrap items-center gap-3">
                 <WalletButton browseLinks={false} />
-                <button onClick={() => requestSignature("wallet")} disabled={busy !== null} className="btn-outline">{busy === "verify" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null} Get signature <ArrowRight className="h-4 w-4" aria-hidden /></button>
+                <button onClick={() => requestSignature("wallet")} disabled={busy !== null || fill == null} className="btn-outline">{busy === "verify" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null} Get signature <ArrowRight className="h-4 w-4" aria-hidden /></button>
               </div>
               {!PROGRAM_ID && <p className="mt-2 text-xs text-muted">Note: no program ID set — the anchor step is disabled.</p>}
             </details>
@@ -806,14 +769,9 @@ export function ScanFlow() {
           {reading?.found && heatTxt && humTxt && (
             <div className="mt-6 flex flex-wrap gap-2"><Pill tone={heatTxt.tone}>{heatTxt.label}: {heatTxt.detail}</Pill><Pill tone={humTxt.tone}>{humTxt.label}: {humTxt.detail}</Pill></div>
           )}
-          <div className="card mt-6 p-4">
-            {record && <RecordLine record={record} serial={verify.serial} />}
-            {!record && !recordGone && <p className="text-sm text-muted">{NOT_SAVED}</p>}
-            {!record && recordGone && <p className="text-sm text-muted">{recordGone}</p>}
-          </div>
-          <TestPhaseNotice className="mt-4" />
+          <p className="card mt-6 p-4 text-sm text-muted">{savedInHistory(verify.record) ? SAVED : NOT_SAVED}</p>
           <div className="mt-8 flex flex-wrap gap-3">
-            {verify.serial && <Link href={passportHref(verify.serial)} className="btn">View passport with history <ArrowRight className="h-4 w-4" aria-hidden /></Link>}
+            {verify.serial && <Link href={passportHref(verify.serial)} className="btn">See the bottle&apos;s pass</Link>}
             <button onClick={startSession} className="btn-outline">New scan</button>
           </div>
         </div>
@@ -852,7 +810,7 @@ export function ScanFlow() {
           ) : (
             <StepHeader n={3} of={totalSteps} title="No seal found" hint="Seal separated, removed or out of range. Your report is recorded as unverified; a partner checks the seal and confirms it on chain." />
           )}
-          <div className="mt-6 flex items-center gap-3 text-bad"><ShieldOff className="h-5 w-5" aria-hidden /><span className="font-serif text-2xl">Seal not responding</span></div>
+          <div className="mt-6 flex items-center gap-3 text-bad"><ShieldOff className="h-5 w-5" aria-hidden /><span className="headline text-2xl">Seal not responding</span></div>
           {preview?.serial && <p className="mt-2 text-sm text-muted">Passport <Link href={passportHref(preview.serial)} className="link mono text-ink">{preview.serial}</Link></p>}
           {!preview?.sealDead && !(preview?.serial ?? tag?.serial) && (
             <label className="mt-4 block text-sm">Passport serial number <input value={deadSerial} onChange={(e) => setDeadSerial(e.target.value)} placeholder="SN-2026-000001" className="ml-2 rounded-full border border-line bg-surface px-3 py-0.5 font-mono text-sm" /></label>

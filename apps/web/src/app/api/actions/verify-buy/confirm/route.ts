@@ -7,6 +7,7 @@ import { escrowProgram, escrowProgramId, fetchOrder } from "@/lib/escrow";
 import { formatUsdc, isValidSerial } from "@/lib/escrow-rules";
 import { RateLimiter, clientIp, isReserveOf, postUntil } from "@/lib/blink-confirm";
 import { SOLANA_RPC, VERIFY_URL } from "@/lib/config";
+import { expertOnly } from "@/lib/expert-only";
 import { ACTIONS_HEADERS, actionJson } from "../headers";
 
 /**
@@ -16,7 +17,7 @@ import { ACTIONS_HEADERS, actionJson } from "../headers";
  * landed `reserve` of this order signed by `account`, limits each client, stops on the verifier's 429 and gives up
  * after about 9 seconds. The verifier then checks the transaction again and records the RESERVE event.
  */
-export async function OPTIONS() { return new NextResponse(null, { status: 204, headers: ACTIONS_HEADERS }); }
+export const OPTIONS = expertOnly(() => new NextResponse(null, { status: 204, headers: ACTIONS_HEADERS }));
 
 const SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
 /** Per client and serverless instance: a Blink buyer needs one call per reservation. */
@@ -39,7 +40,7 @@ async function landedTx(connection: Connection, signature: string, untilMs: numb
   }
 }
 
-export async function POST(req: NextRequest) {
+export const POST = expertOnly(async (req: NextRequest) => {
   const started = Date.now();
   const origin = req.nextUrl.origin;
   const done = (title: string, description: string) => actionJson({ type: "completed", icon: `${origin}/icon.svg`, title, description, label: "Done" });
@@ -77,4 +78,4 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return actionJson({ message: (e as Error).message }, 400);
   }
-}
+});

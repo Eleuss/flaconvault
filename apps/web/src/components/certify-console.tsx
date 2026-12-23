@@ -263,7 +263,7 @@ export function CertifyConsole() {
   return (
     <div className="page-in container-page py-10">
       <p className="eyebrow">Certification console · Vault / Partner</p>
-      <h1 className="mt-3 font-serif text-4xl">Birth certificate</h1>
+      <h1 className="mt-3 headline text-4xl">Birth certificate</h1>
       <p className="mt-2 max-w-2xl text-sm text-muted">Create the passport, mint the Core asset, attach the seal, then the first scan at tier 4 with photo. Only wallets on the partner whitelist of the registry account.</p>
 
       <div className="mt-6 flex flex-wrap items-center gap-3">

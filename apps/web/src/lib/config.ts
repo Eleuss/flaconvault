@@ -42,6 +42,13 @@ export const PROGRAM_ID = process.env.NEXT_PUBLIC_PROGRAM_ID ?? "";
  */
 export const DEV_SIMULATOR = process.env.NEXT_PUBLIC_DEV_SIMULATOR === "true";
 
+/**
+ * The pages for partners and people with their own wallet: condition check, certify console, wallet market, wallet pages
+ * and the Solana Action endpoints. Off unless the env says exactly "true": they then answer "not found". The seal check
+ * and the pass pages never need them, so a visitor loads no wallet code either way (app/(expert)/layout.tsx).
+ */
+export const EXPERT_PAGES = process.env.NEXT_PUBLIC_EXPERT_PAGES === "true";
+
 /** The Solana cluster this deployment records on (spec docs/public-record.md §10.1). */
 export type ClusterName = "devnet" | "mainnet" | "localnet";
 const CLUSTERS: readonly ClusterName[] = ["devnet", "mainnet", "localnet"];

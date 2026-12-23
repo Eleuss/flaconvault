@@ -3,7 +3,7 @@ import { ZERO32, bytesEqual, hexToBytes, parseScanMessage, serialHash } from "@f
 import { PUBLIC_VERIFY_URL } from "./config";
 import { ApiError, apiError } from "./errors";
 import type { VerifyResponse } from "./flacon";
-import type { PublicRecord } from "./public-record";
+import type { SavedRecord } from "./public-record";
 
 /** Abort a hung request (AbortSignal.timeout is missing on older Safari: no timeout there). */
 const timeout = (ms: number): AbortSignal | undefined => (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(ms) : undefined);
@@ -44,21 +44,19 @@ export interface TapResult { responds: boolean; uid: string; ctr?: number; ctrHe
 /** `sealDead` is null when the chip is not attached to any seal. */
 export interface Preview { verdict: string; counter: number | null; serial: string | null; serialHash: string | null; uidHash: string | null; sealKind: number | null; sealDead: boolean | null }
 /**
- * `uid` is only returned for UNREGISTERED taps (null otherwise). `record`: the public record of this tap (its TAP, or
- * the CHECK of the scan that adopted it), null without one; absent on an older verifier.
+ * `uid` is only returned for UNREGISTERED taps (null otherwise). `record`: this tap's entry in the bottle's history (or
+ * the one of the condition check that took the tap over), null without one.
  */
-export interface TapView extends Preview { tapId: number; ts: number; uid: string | null; message: string; record?: PublicRecord | null }
+export interface TapView extends Preview { tapId: number; ts: number; uid: string | null; message: string; record?: SavedRecord | null }
 /**
  * /api/verify answer. For a VALID scan it also carries `resumeToken`: together with `eventId` it lets the wallet
- * app's browser fetch this signed scan again (GET /api/verify/{eventId}?token=…) while it is pending; on the relay
- * path the same pair reads the public record status (GET /api/verify/{eventId}/record?token=…).
- * `anchor`, `purpose`, `actorKind`, `cluster` and `record` come from a verifier with the public record (spec §9.9):
- * `record` is set only for a VALID relay scan, null for the wallet path.
+ * app's browser fetch this signed scan again (GET /api/verify/{eventId}?token=…) while it is pending.
+ * `record` is set for a VALID check that our own record keeps (`anchor` "relay"), null on the wallet path.
  */
 export type VerifyResult = VerifyResponse & {
   resumeToken?: string | null;
   anchor?: "relay" | "wallet"; purpose?: string | null; actorKind?: string | null; cluster?: string | null;
-  record?: PublicRecord | null;
+  record?: SavedRecord | null;
 };
 /** GET /health. `build` is the deployed commit (when the platform reports it), `arweave` the archiving status. */
 export interface Health {
@@ -89,8 +87,6 @@ export const api = {
   passport: (serial: string) => get<{ serial: string; brand: string; name: string }>(`/api/passport/${encodeURIComponent(serial)}`),
   /** The pending signed scan behind a resume link (404 resume_not_found once it is anchored or failed, or for a wrong token). */
   resume: (eventId: number, token: string) => get<VerifyResult>(`/api/verify/${encodeURIComponent(String(eventId))}?token=${encodeURIComponent(token)}`),
-  /** The public record status of a relay scan, with its resume token (404 record_not_found for anything else). */
-  record: (eventId: number, token: string) => get<{ eventId: number; record: PublicRecord | null }>(`/api/verify/${encodeURIComponent(String(eventId))}/record?token=${encodeURIComponent(token)}`),
   /**
    * Chain-backed events need `txSig` and `actor`. The server stamps the time itself, so `ts` is never sent.
    * Retries while the server's RPC has not seen the transaction yet or its lookups are busy (eventRetryDelay).
@@ -147,8 +143,8 @@ export interface VerifyInput {
   fill: number; mediaHash?: string; serial?: string | null;
   country?: string; city?: string; attester: string | null; platform: string;
   /**
-   * "relay": the verifier saves the scan to the public record (FVSCAN2, purpose CHECK, no attester). Absent or "wallet":
-   * today's signed scan for record_scan with a wallet; the body then stays exactly as before (spec D1).
+   * "relay": the verifier keeps the check in the bottle's history (FVSCAN2, purpose CHECK, no attester). Absent or
+   * "wallet": the signed scan for record_scan with a wallet; the body then stays exactly as before (spec D1).
    */
   anchor?: "relay" | "wallet";
 }

@@ -36,7 +36,8 @@ uv run uvicorn fv.main:app --port 8787 --reload
 
 | Key | Default | Meaning |
 |---|---|---|
-| `FV_MASTER_KEY` | `00…00` (16 B hex) | **secret** SDM master key of the tags; factory mode ignores it |
+| `FV_MASTER_KEY` | `00…00` (16 B hex) | **secret** SDM master key of the tags, chip key number 1; factory mode ignores it |
+| `FV_MASTER_KEYS` | — | **secret** further chip master keys, `2:<32 hex>`, more of them separated by a comma. A chip keeps the key it was written with for good, so a key stays here as long as one of its seals is in use. Every seal answers to its own key only (`seals.key_no`), and the memory for used links of a chip without a seal goes by key too |
 | `FV_KEY_MODE` | `factory` | `factory` = public all-zero NXP keys (plain mirror, **simulator only**) · `diversified` = AN10922 `CMAC(K, 0x01‖UID‖APP_ID‖SYS_ID)` (plain mirror) · `sdmbackend` = encrypted SUN as written by the **NFC Developer App** / icedevml sdm-backend: meta read key `derive_undiversified_key(K, 1)`, file read key `derive_tag_key(K, uid, 2)` — production |
 | `FV_SDM_DERIVE` | `legacy` | sdmbackend derivation: `legacy` (`legacy_derive.py`, NFC Developer App) \| `standard` (`derive.py`) |
 | `FV_SERVER_ED25519_SEED` | — (required) | 32 B hex seed of the signing key (**secret**; production and development use different seeds) |
@@ -90,7 +91,8 @@ uv run uvicorn fv.main:app --port 8787 --reload
 
 Comments must be on their own lines (python-dotenv treats an inline `# …` after an empty value as the value).
 
-**Startup refusals** (clear error, exit): simulator off with an all-zero `FV_MASTER_KEY`; simulator off with
+**Startup refusals** (clear error, exit): simulator off with an all-zero `FV_MASTER_KEY`; a broken `FV_MASTER_KEYS`, a key
+of zeros in it or the same key under two numbers; a seal in the database whose chip key is missing; simulator off with
 `FV_KEY_MODE=factory` (the null keys are public, so anyone could forge a tap); simulator on with `sdmbackend` or
 `diversified` keys unless `FV_ALLOW_SIM_WITH_REAL_KEYS=true` — and that flag only counts without `FV_PROGRAM_ID` or
 against a local validator; simulator on against a shared cluster (`FV_PROGRAM_ID` set, `FV_SOLANA_RPC` not local) with an

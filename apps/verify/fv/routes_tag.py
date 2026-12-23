@@ -133,7 +133,8 @@ def _land_tap(request: Request, conn, settings: Settings, *, uid: str | None, ct
                 # one-time capability for /api/verify to adopt this tap (only its sha256 is stored)
                 token, adopt_hash = new_adopt_token()
             tap = insert_tap_random_id(conn, ts=ts, source="t", uid_hex=chk.uid_hex, ctr=chk.counter, cmac=chk.cmac_hex,
-                                       verdict=verdict, serial=chk.serial, message=message, adopt_hash=adopt_hash)
+                                       verdict=verdict, serial=chk.serial, message=message, adopt_hash=adopt_hash,
+                                       key_no=chk.key_no)
         if verdict == VALID and chk.seal and tap:
             # Tier-0 sighting: the tap is saved with this entry, nothing waits for a chain
             p = conn.execute("SELECT grade, void FROM passports WHERE serial=?", (chk.serial,)).fetchone()

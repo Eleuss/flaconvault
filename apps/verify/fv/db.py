@@ -64,14 +64,17 @@ def migrate(conn: sqlite3.Connection, schema: str) -> None:
       * relay_tx.server_pubkey (the scan key that signed a row; rows of an earlier P1 build have none),
       * relay_tx.earlier_sigs (the attempts a row sent and gave up on; none for rows of an earlier P1 build),
       * passports.chain_copy (is this pass copied to Solana? 0 for every pass that was there before the column),
-      * passports.origin ('chain' for every pass that was there before the column), concentration and volume_ml.
+      * passports.origin ('chain' for every pass that was there before the column), concentration and volume_ml,
+      * seals.key_no and taps.key_no (every chip from before the columns has key 1).
     New tables (relay_tx, relay_budget: the public-record relay; market_requests) otherwise need nothing here: schema.sql creates them
     with CREATE TABLE IF NOT EXISTS before this runs. Idempotent; a no-op on a fresh database.
     """
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(taps)").fetchall()}
-    for col, decl in (("adopt_hash", "TEXT"), ("adopted_at", "INTEGER")):
+    for col, decl in (("adopt_hash", "TEXT"), ("adopted_at", "INTEGER"), ("key_no", "INTEGER NOT NULL DEFAULT 1")):
         if col not in cols:
             conn.execute(f"ALTER TABLE taps ADD COLUMN {col} {decl}")
+    if "key_no" not in {r["name"] for r in conn.execute("PRAGMA table_info(seals)").fetchall()}:
+        conn.execute("ALTER TABLE seals ADD COLUMN key_no INTEGER NOT NULL DEFAULT 1")
     relay_cols = {r["name"] for r in conn.execute("PRAGMA table_info(relay_tx)").fetchall()}
     for col in ("server_pubkey", "earlier_sigs"):
         if col not in relay_cols:
@@ -226,6 +229,7 @@ def upsert_seal(conn, *, uid_hash: str, uid_hex: str, serial: str, kind: int, la
     """
     Create/update a seal. The counter is seeded with the highest counter of any CMAC-valid tap already seen for this
     uid (taken while it was unregistered), so a SUN URL captured before the attach can never be replayed afterwards.
+    The seals made this way (through a transaction, and the simulator's) have chip key 1.
     """
     last_counter = max(int(last_counter), last_counter_unregistered(conn, uid_hex))
     conn.execute(
@@ -244,11 +248,20 @@ def mark_seal_dead(conn, uid_hash: str) -> None:
     conn.execute("UPDATE seals SET dead=1 WHERE uid_hash=?", (uid_hash.lower(),))
 
 
-def last_counter_unregistered(conn, uid_hex: str) -> int:
-    """Replay memory for uids without a seal row: highest counter of a CMAC-valid tap seen so far."""
-    r = conn.execute("SELECT MAX(ctr) FROM taps WHERE uid_hex=? AND verdict IN ('VALID','UNREGISTERED')",
-                     (uid_hex.upper(),)).fetchone()
+def last_counter_unregistered(conn, uid_hex: str, key_no: int = 1) -> int:
+    """
+    Replay memory for uids without a seal row: highest counter of a CMAC-valid tap seen so far, for each chip key of its
+    own. A sticker written again with a newer key starts counting at 0, and what one key made says nothing about the
+    chips of another.
+    """
+    r = conn.execute("SELECT MAX(ctr) FROM taps WHERE uid_hex=? AND key_no=? AND verdict IN ('VALID','UNREGISTERED')",
+                     (uid_hex.upper(), key_no)).fetchone()
     return int(r[0] or 0)
+
+
+def seal_key_numbers(conn) -> set[int]:
+    """The chip keys that seals in the database were made with."""
+    return {int(r[0]) for r in conn.execute("SELECT DISTINCT key_no FROM seals").fetchall()}
 
 
 # ---------- events ----------
@@ -783,16 +796,16 @@ TAP_ID_MIN, TAP_ID_MAX = 1 << 32, (1 << 53) - 1      # random, unguessable and s
 
 
 def insert_tap_random_id(conn, *, ts: int, source: str, uid_hex: str | None, ctr: int | None, cmac: str | None,
-                         verdict: str, serial: str | None, message: str, adopt_hash: str | None = None) -> dict:
+                         verdict: str, serial: str | None, message: str, adopt_hash: str | None = None, key_no: int = 1) -> dict:
     """insert_tap with a random id, so taps cannot be enumerated through GET /api/tap/{id}."""
     import secrets
     for _ in range(8):
         tap_id = TAP_ID_MIN + secrets.randbelow(TAP_ID_MAX - TAP_ID_MIN)
         try:
-            conn.execute("""INSERT INTO taps(id, ts, source, uid_hex, ctr, cmac, verdict, serial, message, adopt_hash)
-                            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            conn.execute("""INSERT INTO taps(id, ts, source, uid_hex, ctr, cmac, verdict, serial, message, adopt_hash, key_no)
+                            VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                          (tap_id, ts, source, uid_hex.upper() if uid_hex else None, ctr, cmac.upper() if cmac else None,
-                          verdict, serial, message, adopt_hash))
+                          verdict, serial, message, adopt_hash, key_no))
         except sqlite3.IntegrityError:
             continue
         return get_tap(conn, tap_id)  # type: ignore[return-value]

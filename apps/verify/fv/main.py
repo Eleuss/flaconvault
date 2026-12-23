@@ -17,7 +17,7 @@ from fv import arweave, relayer, routes_admin, routes_api, routes_chain, routes_
 from fv.bodylimit import BodySizeLimit
 from fv.chain import Rpc, decode_registry, pda_registry
 from fv.config import Settings, settings_from_env
-from fv.db import Database, get_chain_state, replace_placeholder_shop
+from fv.db import Database, get_chain_state, replace_placeholder_shop, seal_key_numbers
 from fv.ratelimit import forget_idle
 from fv.reconcile import reconcile_once
 from fv.seed import count_seed_rows, run_seed
@@ -104,6 +104,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not settings.admin_token:
             log.info("FV_ADMIN_TOKEN not set: POST /api/reconcile is disabled (the background loop still runs)")
         db.init()
+        with db.connect() as conn:
+            missing = seal_key_numbers(conn) - set(settings.chip_keys)
+        if missing:                   # every one of these seals would read as a forged one, and nothing would say why
+            raise RuntimeError(f"refusing to start: the database holds seals with chip key {', '.join(map(str, sorted(missing)))}, "
+                               "which FV_MASTER_KEYS does not have")
         if not settings.seed_enabled:
             with db.connect() as conn:
                 renamed = replace_placeholder_shop(conn)

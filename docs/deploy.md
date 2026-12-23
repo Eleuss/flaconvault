@@ -35,7 +35,8 @@ Read these before setting any variable.
 | `FV_DEV_SIMULATOR` | `false` | default `false` |
 | `FV_KEY_MODE` | `sdmbackend` | never `factory` in production |
 | `FV_SDM_DERIVE` | `legacy` | NFC Developer App / sdm-backend key derivation (`standard` = `libsdm/derive.py`) |
-| `FV_MASTER_KEY` | **secret**, 16 bytes hex | the SDM master key the stickers were programmed with; never all zeros, never a key used for local development |
+| `FV_MASTER_KEY` | **secret**, 16 bytes hex | the SDM master key the stickers were programmed with (chip key number 1); never all zeros, never a key used for local development |
+| `FV_MASTER_KEYS` | **secret**, empty until there is a second key, then `2:<32 hex characters>` | further chip master keys, each with its number. Never take out a key whose seals are in use: the verifier refuses to start without it. Set it with `railway variable set FV_MASTER_KEYS --stdin --service verify` |
 | `FV_SERVER_ED25519_SEED` | **secret**, 32 bytes hex | production-only seed, e.g. `python3 -c "import secrets; print(secrets.token_hex(32))"`; `GET /health` shows its public key. To replace it and `FV_ADMIN_TOKEN` without losing a scan (after a leak, for example): `zsh scripts/p1-rollout.sh rotate-keys` ([`devnet.md`](devnet.md#upgrading-devnet), step 2) |
 | `FV_SERVER_KEY_ID` | the key id registered for that public key | must match the on-chain registry entry |
 | `FV_ADMIN_TOKEN` | **secret**, e.g. `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` | `x-admin-token` for `POST /api/reconcile`, `GET /api/admin/status`, `POST /api/admin/purge-seed` and `POST /api/dev/reset` (simulator only: it wipes and reseeds the database). While it is empty all of them answer 403, the reset included; the background reconcile loop runs anyway |

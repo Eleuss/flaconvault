@@ -368,7 +368,7 @@ def verify(body: VerifyBody, request: Request, conn=Depends(get_conn), settings:
             message = tap_message(verdict, chk.counter)
             if chk.uid_hex:
                 insert_tap_random_id(conn, ts=ts, source="verify", uid_hex=chk.uid_hex, ctr=chk.counter, cmac=chk.cmac_hex,
-                                     verdict=verdict, serial=chk.serial, message=message)
+                                     verdict=verdict, serial=chk.serial, message=message, key_no=chk.key_no)
             grade, review = proof.compute_grade(verdict=verdict, tamper=tamper, heat=heat, hum=hum, fill=body.fill,
                                                 seal_dead=chk.seal_dead)
             out = {**base, **_tap_fields(chk), "verdict": verdict, "grade": grade, "reviewRecommended": review, "message": message}

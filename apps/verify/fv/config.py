@@ -69,29 +69,45 @@ def parse_keypair(value: str | None, env: str):
     return kp, None
 
 
-def parse_market_keys(value: str | None) -> tuple[dict[int, bytes], str | None]:
+def parse_numbered_keys(value: str | None, env: str, size: int) -> tuple[dict[int, bytes], str | None]:
     """
-    ({number: Ed25519 public key}, None) for FV_MARKET_KEYS, `<number>:<64 hex>` separated by commas; ({}, problem) for
-    anything else. The problem never quotes the value: somebody may have put the private key there. Random bytes are a
-    valid public key only about once in fourteen times, so that mistake is usually caught here too.
+    ({number: key}, None) for `<number>:<key of `size` bytes in hex>`, separated by commas, each number once; ({}, problem)
+    for anything else. The problem never quotes the value: it is a secret, or somebody may have put one there.
     """
-    from nacl.bindings import crypto_core_ed25519_is_valid_point
     keys: dict[int, bytes] = {}
     for part in (value or "").split(","):
         if not part.strip():
             continue
-        m = re.fullmatch(r"([1-9][0-9]?):([0-9a-f]{64})", part.strip().lower())
+        m = re.fullmatch(rf"([1-9][0-9]?):([0-9a-f]{{{2 * size}}})", part.strip().lower())
         if not m:
-            return {}, "FV_MARKET_KEYS must be <number>:<public key, 64 hex characters>, separated by a comma"
-        number, key = int(m[1]), bytes.fromhex(m[2])
-        if number in keys:
-            return {}, f"FV_MARKET_KEYS names key {number} twice"
+            return {}, f"{env} must be <number>:<key, {2 * size} hex characters>, separated by a comma"
+        if int(m[1]) in keys:
+            return {}, f"{env} names key {m[1]} twice"
+        keys[int(m[1])] = bytes.fromhex(m[2])
+    return keys, None
+
+
+def parse_market_keys(value: str | None) -> tuple[dict[int, bytes], str | None]:
+    """
+    The marketplace's Ed25519 public keys (FV_MARKET_KEYS), at most two. Random bytes are a valid public key only about
+    once in fourteen times, so the private key put there by mistake is usually caught here.
+    """
+    from nacl.bindings import crypto_core_ed25519_is_valid_point
+    keys, problem = parse_numbered_keys(value, "FV_MARKET_KEYS", 32)
+    for number, key in keys.items():
         if not crypto_core_ed25519_is_valid_point(key):
             return {}, f"FV_MARKET_KEYS: key {number} is not an Ed25519 public key (is it the private one?)"
-        keys[number] = key
     if len(keys) > 2:
         return {}, "FV_MARKET_KEYS holds more than two keys (two are enough to change one without a gap)"
-    return keys, None
+    return keys, problem
+
+
+def parse_chip_keys(value: str | None) -> tuple[dict[int, bytes], str | None]:
+    """The chip master keys after the first one (FV_MASTER_KEYS). Number 1 is FV_MASTER_KEY."""
+    keys, problem = parse_numbered_keys(value, "FV_MASTER_KEYS", 16)
+    if 1 in keys:
+        return {}, "FV_MASTER_KEYS starts at number 2: key 1 is FV_MASTER_KEY"
+    return keys, problem
 
 
 def _resolve(p: str | Path) -> Path:
@@ -101,10 +117,11 @@ def _resolve(p: str | Path) -> Path:
 
 @dataclass
 class Settings:
-    master_key_hex: str = "00000000000000000000000000000000"
+    master_key_hex: str = field(default="0" * 32, repr=False)   # FV_MASTER_KEY — chip key number 1 (secret)
+    master_keys: str = field(default="", repr=False)       # FV_MASTER_KEYS — further chip master keys, "2:<hex>[,3:<hex>]" (secret)
     key_mode: str = "factory"                              # factory | diversified | sdmbackend
     sdm_derive: str = "legacy"                             # FV_SDM_DERIVE for sdmbackend: legacy (NFC Developer App, sdm-backend default) | standard (derive.py)
-    server_seed_hex: str = ""                              # 32 byte hex, REQUIRED
+    server_seed_hex: str = field(default="", repr=False)   # 32 byte hex, REQUIRED (secret)
     server_key_id: int = 1
     dev_simulator: bool = False                            # FV_DEV_SIMULATOR — /api/dev/* (off unless explicitly enabled)
     seed_demo: bool = False                                # FV_SEED_DEMO — load docs/seed into an empty DB even with the simulator off
@@ -154,6 +171,7 @@ class Settings:
     holder_keypair: object = field(default=None, init=False, repr=False, compare=False)
     issuer_keypair: object = field(default=None, init=False, repr=False, compare=False)
     market_public_keys: dict = field(default_factory=dict, init=False, repr=False, compare=False)   # {number: 32 bytes}
+    later_chip_keys: dict = field(default_factory=dict, init=False, repr=False, compare=False)      # {number: 16 bytes}, 2 and up
     key_problems: list = field(default_factory=list, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -213,6 +231,9 @@ class Settings:
             if problem:
                 self.key_problems.append(problem)
         self.market_public_keys, problem = parse_market_keys(self.market_keys)
+        if problem:
+            self.key_problems.append(problem)
+        self.later_chip_keys, problem = parse_chip_keys(self.master_keys)
         if problem:
             self.key_problems.append(problem)
 
@@ -320,6 +341,7 @@ class Settings:
                     "(FV_MASTER_KEY is ignored), so anyone can forge a valid tap. Use FV_KEY_MODE=sdmbackend with "
                     "FV_SDM_DERIVE=legacy (stickers written with the NFC Developer App) or FV_KEY_MODE=diversified, together "
                     "with the secret FV_MASTER_KEY")
+            problems += self.chip_key_problems()
         elif self.key_mode != "factory":
             if not self.allow_sim_with_real_keys:
                 problems.append(
@@ -336,6 +358,16 @@ class Settings:
                     "record_scan on a shared cluster accepts. Use FV_KEY_MODE=factory with a dev-only FV_MASTER_KEY and "
                     "a dev-only FV_SERVER_ED25519_SEED instead")
         return problems + self.relay_problems()
+
+    def chip_key_problems(self) -> list[str]:
+        """What is wrong with FV_MASTER_KEYS, apart from its form: the same rules as for FV_MASTER_KEY."""
+        problems = [f"FV_MASTER_KEYS: key {n} is all zeros, so anyone can forge a tap of its chips"
+                    for n, key in self.later_chip_keys.items() if key == bytes(16)]
+        numbers: dict[bytes, int] = {}
+        for n, key in sorted({1: self.master_key, **self.later_chip_keys}.items()):
+            if numbers.setdefault(key, n) != n:
+                problems.append(f"chip keys {numbers[key]} and {n} are the same (FV_MASTER_KEY is number 1, FV_MASTER_KEYS holds the others)")
+        return problems
 
     def registered_key_problem(self, server_keys: list[dict], now_ts: int) -> str | None:
         """
@@ -373,6 +405,15 @@ class Settings:
         return bytes.fromhex(self.master_key_hex)
 
     @property
+    def chip_keys(self) -> dict[int, bytes]:
+        """
+        The chip master keys by number, newest first. A chip keeps the key it was written with for good, so an older key
+        stays as long as one of its seals is in use. Factory mode knows only the public null keys: there is one number.
+        """
+        later = {} if self.key_mode == "factory" else self.later_chip_keys
+        return dict(sorted({1: self.master_key, **later}.items(), reverse=True))
+
+    @property
     def server_seed(self) -> bytes:
         return bytes.fromhex(self.server_seed_hex)
 
@@ -382,6 +423,7 @@ def settings_from_env() -> Settings:
     origins = [o.strip() for o in (e("FV_CORS_ORIGINS") or "http://localhost:3000").split(",") if o.strip()]
     return Settings(
         master_key_hex=e("FV_MASTER_KEY") or "00000000000000000000000000000000",
+        master_keys=e("FV_MASTER_KEYS") or "",
         key_mode=e("FV_KEY_MODE") or "factory",
         sdm_derive=e("FV_SDM_DERIVE") or "legacy",
         server_seed_hex=e("FV_SERVER_ED25519_SEED") or "",

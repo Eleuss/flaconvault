@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS seals (
   kind          INTEGER NOT NULL,     -- seal_kind enum (0 BOX, 1 NECK)
   last_counter  INTEGER NOT NULL DEFAULT 0,
   dead          INTEGER NOT NULL DEFAULT 0,
-  attached_at   INTEGER NOT NULL
+  attached_at   INTEGER NOT NULL,
+  key_no        INTEGER NOT NULL DEFAULT 1   -- the chip key it was made with (Settings.chip_keys); it answers to no other
 );
 CREATE INDEX IF NOT EXISTS seals_serial ON seals(serial);
 
@@ -84,7 +85,8 @@ CREATE TABLE IF NOT EXISTS taps (
   serial        TEXT,
   message       TEXT NOT NULL,
   adopt_hash    TEXT,                        -- sha256 hex of the one-time adoption token handed out by /t (VALID taps only)
-  adopted_at    INTEGER                      -- set when /api/verify adopted the tap (once)
+  adopted_at    INTEGER,                     -- set when /api/verify adopted the tap (once)
+  key_no        INTEGER NOT NULL DEFAULT 1   -- the chip key of a genuine tap
 );
 CREATE INDEX IF NOT EXISTS taps_uid ON taps(uid_hex, ctr);
 

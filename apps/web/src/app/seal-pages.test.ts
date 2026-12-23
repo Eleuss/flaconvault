@@ -35,7 +35,8 @@ test("a fresh genuine tap: seal genuine, what it is on, the pass as the one butt
   const { text, links } = draw(page);
   assert.match(text, /^Seal genuine If you have just held your phone to this seal, it is one of ours\. That doesn't show what is in the bottle or whether it has been opened\./);
   assert.match(text, /Belongs on Tom Ford, Rose d'Amalfi 100 ml Attached Neck of the bottle, 6 October 2026 Pass number SN-2026-000006/);
-  assert.ok(text.includes(TAP_TWICE), "a copied link gives itself away at the second tap");
+  assert.ok(text.includes(TAP_TWICE), "what a second tap can show");
+  assert.doesNotMatch(TAP_TWICE, /to be sure/i, "and it promises no more than that");
   assert.ok(text.includes(SAVED_TODAY));
   assert.match(text, /How this was checked .*Reading number 18\./);
   assert.deepEqual(links, { "See the bottle's pass": `/p/${SERIAL}`, "What is stored": "/privacy" }, "no way to the pages that are switched off");
@@ -201,7 +202,7 @@ test("while the seal is checked, and when the service is down before the check",
 test("the pass: who sealed the bottle, when, what happened since; no chain, no owner, no promise about the perfume", async (t) => {
   verifier(t, { [PASS_PATH]: pass() });
   const { text, links } = draw(await passPage());
-  assert.match(text, /^Pass SN-2026-000006 Tom Ford Rose d'Amalfi 100 ml Seal in use This page doesn't show whether the bottle has been opened\./);
+  assert.match(text, /^Pass SN-2026-000006 Tom Ford Rose d'Amalfi 100 ml Seal in use This page doesn't show whether the bottle has been opened\. It doesn't check the seal either\. Hold your phone to the seal: the page that opens must say "Seal genuine"\. Sealed by/);
   assert.match(text, /Sealed by FlaconVault Sealed on 6 October 2026 Batch code 19C01 Seal last checked 23 December 2026/);
   assert.match(text, /History .*Seal checked 23 December 2026 Seal attached to the neck of the bottle 6 October 2026 Pass created 6 October 2026/);
   assert.match(text, /Anyone can read this page\. It doesn't name the owner\.$/);
@@ -234,6 +235,7 @@ test("the pass never shows green: this page has checked no seal", async (t) => {
 test("a closed pass, a pass without a seal, a sample, an open report each say so", async (t) => {
   const page = async (o: Partial<Passport>) => { t.mock.restoreAll(); verifier(t, { [PASS_PATH]: pass(o) }); return draw(await passPage()).text; };
   assert.match(await page({ void: true }), /Pass closed/);
+  for (const o of [{ void: true }, { seals: [] }, { example: true }]) assert.doesNotMatch(await page(o), /Seal genuine/, "no seal to hold a phone to, or not one that should answer");
   assert.match(await page({ void: true, sealStatus: "NO_RESPONSE" }), /Seal out of use, pass closed/);
   const bare = await page({ seals: [], events: [] });
   assert.match(bare, /No seal attached yet/);

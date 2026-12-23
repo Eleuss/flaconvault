@@ -33,7 +33,7 @@ import pyrage
 from pydantic import Field
 
 from fv import backup, sealing
-from fv.db import Database, now, transaction
+from fv.db import Database, get_seal_by_uid, now, transaction
 from fv.enums import EventType, Grade
 from fv.sealing import Body, Bottle, Place, SealingId, Serial
 
@@ -64,17 +64,19 @@ def new_key(to: Path) -> str:
     return public
 
 
-def decrypt(copy: Path, key_file: Path, to: Path, unpack: bool = False) -> None:
+def _opened(copy: Path, key_file: Path) -> bytes:
     lines = [line.strip() for line in key_file.read_text(encoding="utf-8").splitlines()]
     secrets = [line for line in lines if line.startswith("AGE-SECRET-KEY-1")]
     if not secrets:
         raise SystemExit(f"{key_file} holds no age secret key")
     try:
-        data = pyrage.decrypt(copy.read_bytes(), [pyrage.x25519.Identity.from_str(s) for s in secrets])
+        return pyrage.decrypt(copy.read_bytes(), [pyrage.x25519.Identity.from_str(s) for s in secrets])
     except (pyrage.DecryptError, pyrage.IdentityError):
         raise SystemExit(f"{key_file} doesn't open {copy}") from None
-    if unpack:
-        data = gzip.decompress(data)
+
+
+def decrypt(copy: Path, key_file: Path, to: Path) -> None:
+    data = _opened(copy, key_file)
     with _new(to) as f:
         f.write(data)
 
@@ -86,7 +88,14 @@ def restore(copy: Path, key_file: Path, to: Path) -> dict:
     Makes a database of the copy. Every seal gets `recheck`: links that were opened after the copy was made would otherwise
     count as new taps, so the first tap of each seal only sets its counter.
     """
-    decrypt(copy, key_file, to, unpack=True)
+    try:
+        data = gzip.decompress(_opened(copy, key_file))
+    except gzip.BadGzipFile:
+        data = b""
+    if not data.startswith(b"SQLite format 3\0"):              # the marketplace's files are in the same storage
+        raise SystemExit(f"{copy} is not a copy of the service's database, so nothing was written")
+    with _new(to) as f:
+        f.write(data)
     backup.check(to)
     db = Database(to)
     db.init()                                                  # an older copy gets the columns of today
@@ -134,7 +143,11 @@ def differences(conn, listed: list[Listed]):
     for p in listed:
         ours = sealing.sealed_pass(conn, p.serial)
         if ours is None:
-            yield p.serial, f"is missing here (sealed {utc(p.sealedAt)})", (lambda p=p: _seal_again(conn, p)) if p.sealedAt >= since else None
+            seal = get_seal_by_uid(conn, p.chip)               # a seal has one pass
+            if seal:
+                yield p.serial, f"is missing here (sealed {utc(p.sealedAt)}), and its seal belongs to {seal['serial']}", None
+            else:
+                yield p.serial, f"is missing here (sealed {utc(p.sealedAt)})", (lambda p=p: _seal_again(conn, p)) if p.sealedAt >= since else None
             continue
         view = sealing.pass_view(ours)
         if (view["sealing"], view["chip"], view["chipKey"], view["photo"], view["sealedAt"]) != (p.sealing, p.chip, p.chipKey, p.photo, p.sealedAt):

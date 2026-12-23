@@ -17,7 +17,7 @@ Use the **NFC Developer App** (nfcdeveloper.com, Android and iOS) to write the s
 
 - URL: the web app's `/t`, for example `https://app.flaconvault.com/t`
 - mode: encrypted SUN (the tag sends `picc_data` and `cmac`), custom data empty
-- master key: the verifier's `FV_MASTER_KEY` (keep it in a secret store; it derives every sticker key)
+- master key: the verifier's newest chip key: the one with the highest number in `FV_MASTER_KEYS`, or `FV_MASTER_KEY` while that is empty (keep it in a secret store; it derives every sticker key)
 
 The verifier must then run with `FV_KEY_MODE=sdmbackend` and `FV_SDM_DERIVE=legacy` (the NFC Developer App / sdm-backend derivation) and decrypts each tap. Verified on 2026-10-06 with a real sticker bound to passport SN-2026-000006.
 

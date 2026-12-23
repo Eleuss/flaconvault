@@ -31,11 +31,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
+const IN_USE = "Seal in use";
 /** What the pass says about its seal, and about nothing else: never green, because this page checks no seal. */
 function status(p: Passport): { icon: LucideIcon; look: string; label: string } {
   if (p.void) return { icon: ShieldOff, look: "border-bad/20 bg-bad-tint text-bad", label: p.sealStatus === "NO_RESPONSE" ? "Seal out of use, pass closed" : "Pass closed" };
   if (p.seals.length === 0) return { icon: Info, look: "border-line bg-none-tint text-none", label: "No seal attached yet" };
-  return { icon: ShieldCheck, look: "border-line bg-none-tint text-none", label: "Seal in use" };
+  return { icon: ShieldCheck, look: "border-line bg-none-tint text-none", label: IN_USE };
 }
 
 export default async function PassPage({ params }: Props) {
@@ -68,6 +69,7 @@ export default async function PassPage({ params }: Props) {
       <p className="mt-3 text-muted">
         {p.example ? "This is an example pass, not a real bottle. " : p.testPhase && `${TEST_PHASE} `}
         This page doesn&apos;t show whether the bottle has been opened.
+        {label === IN_USE && !p.example && " It doesn't check the seal either. Hold your phone to the seal: the page that opens must say \"Seal genuine\"."}
         {hasOpenReport(p.events) && " There is an unchecked report about this seal."}
       </p>
       <Facts rows={facts} className="mt-6" />

@@ -383,7 +383,7 @@ NXP TagWriter cannot place the SDMMAC correctly, so tags are programmed with the
 
 * URL to be programmed: `https://app.flaconvault.com/t` (the app appends `?picc_data=…&cmac=…`, with TagTamper `&enc=…`;
   stickers written with `https://flaconvault.vercel.app/t` keep working through the redirect)
-* master key in the app = `FV_MASTER_KEY`, and `FV_KEY_MODE=sdmbackend` on the server. Tag keys are derived like
+* master key in the app = the newest chip key (the one with the highest number in `FV_MASTER_KEYS`, or `FV_MASTER_KEY` while that is empty), and `FV_KEY_MODE=sdmbackend` on the server. Tag keys are derived like
   sdm-backend's `/tag` handler: meta read key = `derive_undiversified_key(K, 1)`, file read key = `derive_tag_key(K, uid, 2)`.
   `FV_SDM_DERIVE` picks the derivation: `legacy` (default — `libsdm/legacy_derive.py`, pbkdf2-sha512, what the NFC
   Developer App and sdm-backend's shipped `DERIVE_MODE="legacy"` use) or `standard` (`libsdm/derive.py`, 2023+).

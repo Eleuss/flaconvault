@@ -1,5 +1,6 @@
 """The daily copy of the database (fv.backup), and what is done with it when something was lost (fv.repair)."""
 import base64
+import gzip
 import json
 import re
 import shutil
@@ -184,7 +185,6 @@ def test_the_key_for_the_storage_keeps_its_last_character(tmp_path):
 
 def test_the_usual_tools_open_a_copy(shop, storage, tmp_path, key):
     """Either key does, and nothing of this service is needed: age, gunzip, sqlite3."""
-    import gzip
     import sqlite3
     serial = shop.seal(shop.chip())
     shop.backup()
@@ -270,6 +270,13 @@ def test_restore_never_writes_over_a_file_and_needs_the_right_key(shop, storage,
         with pytest.raises(SystemExit, match=said):
             fv.repair.main(["restore", str(copy), "--key", str(stranger), "--to", str(tmp_path / "new.db")])
     assert not (tmp_path / "new.db").exists()
+    # The marketplace's files lie in the same storage and open with the same keys: its list, a photo, the test file.
+    other = tmp_path / "other.age"
+    for data in (gzip.compress(b'{"people": []}'), b"\xff\xd8\xff\xe0 a photo", b"A test\n", b""):
+        other.write_bytes(pyrage.encrypt(data, [HOME.to_public()]))
+        with pytest.raises(SystemExit, match="is not a copy of the service's database, so nothing was written"):
+            fv.repair.main(["restore", str(other), "--key", str(key), "--to", str(tmp_path / "new.db")])
+        assert not (tmp_path / "new.db").exists(), "so the same command works with the right file"
     assert fv.repair.main(["restore", str(copy), "--key", str(key), "--to", str(tmp_path / "new.db")]) == 0
     assert "3 passes" in capsys.readouterr().out
 
@@ -327,6 +334,23 @@ def test_what_happened_after_the_copy_is_written_again(shop, storage, tmp_path, 
         assert {r["market_key"] for r in again.rows("SELECT * FROM pass_log WHERE staff=?", fv.repair.BY_HAND)} == {None}
         assert land(c, tap_params(c, chip))["verdict"] == "REPLAY"
         assert land(c, tap_params(c, chip))["verdict"] == "VALID", "the bottle sealed after the copy reads as before"
+
+
+def test_a_seal_with_two_passes_in_the_list(shop, storage, tmp_path, key, clock, monkeypatch, capsys):  # noqa: F811
+    """Its bottle was sealed once more while the service had lost its database. One pass can have it, and the rest goes on."""
+    chip = shop.chip()
+    first = shop.seal(chip, ids(1)[0])
+    shop.backup()
+    clock[0] += HOUR
+    last = shop.seal(shop.chip(), ids(2)[1])
+    back(shop, storage, tmp_path, key)
+    listed = {p["serial"]: p for p in passes(shop)}
+    again = {**listed[first], "serial": "SN-2026-BCDFGHJK", "sealing": "ee" * 16, "sealedAt": clock[0]}
+    monkeypatch.setattr("builtins.input", lambda _: "y")
+    assert fv.repair.main(["compare", told(tmp_path, [listed[first], again, listed[last]]), "--db", str(tmp_path / "back.db"), "--apply"]) == 1
+    said = capsys.readouterr().out
+    assert re.search(rf"^SN-2026-BCDFGHJK is missing here .*, and its seal belongs to {first}\. Not something to repair here$", said, re.M), said
+    assert f"{last} is missing here" in said and "3 passes compared, 1 still different" in said
 
 
 def test_an_older_difference_is_only_shown(shop, storage, tmp_path, key, clock, monkeypatch, capsys):  # noqa: F811

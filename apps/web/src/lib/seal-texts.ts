@@ -43,8 +43,8 @@ export const HOW_TO_TAP: readonly Fact[] = [
   { label: "Android", value: "Switch on NFC, then hold the back of the phone to the seal. Some Android phones don't open our first seals. That says nothing about the bottle." },
 ];
 
-/** Under a genuine tap. A copy of a seal can only repeat a link that was read from the real one, and each works once. */
-export const TAP_TWICE = "To be sure, hold your phone to the seal once more. The same result should come back: a copied link works only once.";
+/** Under a genuine tap: what a second one can show. It is one more sign, not a proof, so the sentence promises nothing else. */
+export const TAP_TWICE = "Hold your phone to the seal once more. The same result should come back: a chip that only carries a copied link gives itself away there.";
 /** For the people who seal bottles, on the two pages where the chip has no pass. Anybody else learns there that it isn't for them. */
 export const STAFF_START = "Seal a bottle (staff only)";
 export const STAFF_GO_ON = "Carry on sealing (staff only)";

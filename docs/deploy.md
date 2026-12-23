@@ -129,7 +129,7 @@ With the four `FV_BACKUP_…` variables set, the verifier copies its database to
 age -d -i <key file> <copy> | gunzip > flaconvault.db
 ```
 
-Not in it: the photos of condition checks (`/data/media`; with `FV_EXPERT_API=false` there are no new ones), the photos of sealings, and the keys. The marketplace sends those photos and its own list of sealings to the same storage every night, encrypted to the same two keys (`photo-….jpg.age`, `marketplace-….json.gz.age`); `python -m fv.repair decrypt <file> --key <key file> --to <new file>` opens them. **Without its chip keys a restored database can't check a single seal**, so `FV_MASTER_KEY`, `FV_MASTER_KEYS` and `FV_SERVER_ED25519_SEED` are kept offline as well, in two places, before the first bottle is sealed.
+Not in it: the photos of condition checks (`/data/media`; with `FV_EXPERT_API=false` there are no new ones), the photos of sealings, and the keys. The marketplace sends those photos and its own list of sealings to the same storage every night, encrypted to the same two keys (`photo-….jpg.age`, `marketplace-….json.gz.age`); `python -m fv.repair decrypt <file> --key <key file> --to <new file>` opens them. **Without its chip keys a restored database can't check a single seal**, so `FV_MASTER_KEY` and `FV_MASTER_KEYS` are kept offline as well, in two places, before the first bottle is sealed.
 
 A copy that fails stops nothing. `railway logs` says why, the next attempt comes a quarter of an hour later, and `GET /health` shows `"backup": {"enabled", "ok", "lastAt"}`. `ok` is `false` once the last good copy is older than 48 hours; the marketplace looks at it every day.
 
@@ -149,8 +149,8 @@ A copy that fails stops nothing. `railway logs` says why, the next attempt comes
 
 ### When the database is lost
 
-1. Empty `FV_MARKET_KEYS`, so that nothing is sealed meanwhile.
-2. On the storage's web page, take the newest copy whose time of upload fits the time in its name. Look at hidden files and older versions too: somebody with this server's key could have hidden a copy or added a false one, but couldn't have changed or deleted any.
+1. Empty `FV_MARKET_KEYS`, so that nothing is sealed meanwhile. Step 7 makes a new key.
+2. On the storage's web page, take the newest copy from before the loss whose time of upload fits the time in its name. A service that starts without its database makes an empty one and sends copies of that too, from the first minute on. `restore` says how many passes a copy holds: compare that with the number in the marketplace's list. Look at hidden files and older versions too: somebody with this server's key could have hidden a copy or added a false one, but couldn't have changed or deleted any.
 3. On a computer, in `apps/verify`, make a database of it. This prints how old the copy is and what is in it.
 
    ```bash
@@ -158,14 +158,14 @@ A copy that fails stops nothing. `railway logs` says why, the next attempt comes
    ```
 
    Every seal is marked now: its first tap only sets the counter and says "The check didn't finish", because a link that was opened after the copy was made would otherwise count as a new tap.
-4. Export the marketplace's list of its sealings (in its repository) and compare. The first command only shows what is different. With `--apply` it asks for each pass and writes what the marketplace has.
+4. Export the marketplace's list of its sealings (in its repository, where its document on sealing has the command) and compare. The first command only shows what is different. With `--apply` it asks for each pass and writes what the marketplace has.
 
    ```bash
    uv run --frozen python -m fv.repair compare <list>.json --db restored.db
    uv run --frozen python -m fv.repair compare <list>.json --db restored.db --apply
    ```
 
-   It writes only what happened after the copy was made. An older difference isn't part of the loss: it is shown, and somebody has to find out where it comes from.
+   It writes only what happened after the copy was made. An older difference isn't part of the loss: it is shown, and somebody has to find out where it comes from. Answer every question before step 5: a minute after its start the service makes a copy of its own, and what is still open then counts as older.
 5. Put the file on the volume under a new name and start with it. Never under the old name: a `-wal` file left there would be written into the new database.
 
    ```bash
@@ -173,7 +173,7 @@ A copy that fails stops nothing. `railway logs` says why, the next attempt comes
    railway variable set FV_DB_PATH=/data/restored.db --service verify
    ```
 6. `GET /health` shows `"ok": true` and `"wrongChipKeys": []`. A number there means that the key typed in under it isn't the one its seals were made with. Then hold a phone to a sealed bottle twice: "The check didn't finish", then "Seal genuine".
-7. Set `FV_MARKET_KEYS` again when the marketplace's own daily check finds no difference, and delete the files from the computer.
+7. When `compare` has nothing left to repair, run the marketplace's set-up of sealing with the step `signing-key` (in its repository). It makes a new key and puts one half here and the other there. Then press "Check now" on the marketplace's page `/staff/seal`: it must find nothing that `compare` hasn't shown. Delete the files from the computer.
 
 ### When passes were closed that shouldn't have been
 
@@ -320,8 +320,8 @@ The verifier goes first, so the new web app goes live in front of the verifier o
 
 1. Merge the branch into `main`, push it and wait until CI is green for that commit. Then, from a clean checkout of `main`, `zsh scripts/p1-rollout.sh deploy --dry-run`. While the relay is still on, it stops at "Das Relay ist auf Railway schon an", which step 2 settles. Settle any other stop now: nothing on the live service has changed yet.
 2. `railway variable set FV_RELAY_ENABLED=false --service verify`: no tap is copied to Solana any more. Copies already queued run out within ten minutes. Until the new verifier is up, the old web app says "Not saved to the public record this time" after a tap. The tap is saved all the same. Start step 3 right away.
-3. `zsh scripts/p1-rollout.sh deploy`: verifier, then web app. For the minutes in between, the old web app runs in front of the new verifier. It then shows no line about saving after a tap, and "Not saved to the public record this time" after a condition check, although both are saved.
-4. The marketplace (its own repository) right after. Its privacy page and the one here say that checks are no longer copied to Solana, which is true from step 2 on. If the release moves to another month, change `COPIES_ENDED` in `apps/web/src/app/privacy/page.tsx` and the month in the documents (`grep -rnE "De[cz]ember 2026" README.md docs`).
+3. `zsh scripts/p1-rollout.sh deploy`: verifier, then web app. For the minutes in between, the old web app runs in front of the new verifier. It then shows no line about saving after a tap, although the tap is saved, and a condition check can't be started there.
+4. The marketplace (its own repository) right after. Its privacy page and the one here say that checks are no longer copied to Solana, which is true from step 2 on. If the release moves to another month, change it in the documents (`grep -rnE "De[cz]ember 2026" README.md docs`).
 5. The checks under [After both are up](#after-both-are-up). `NEXT_PUBLIC_EXPERT_PAGES` stays unset on Vercel.
 
 On its first start the verifier adds the column `passports.chain_copy` and replaces the invented shop "Parfümerie X, Düsseldorf" by "FlaconVault" on the passes that were created with it.

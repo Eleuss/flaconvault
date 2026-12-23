@@ -61,6 +61,10 @@ export default function PrivacyPage() {
             service running and to stop abuse, and the two companies delete them after their usual period.
           </p>
           <p>
+            In case our database breaks, an encrypted copy of it can also be stored at Backblaze, in Amsterdam. Only we can open
+            it. It is deleted after 70 days.
+          </p>
+          <p>
             To hold back floods of requests, our service also keeps IP addresses in its memory for a few minutes. It doesn&apos;t
             write them to its database.
           </p>

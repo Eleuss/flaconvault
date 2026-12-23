@@ -141,7 +141,7 @@ A copy that fails stops nothing. `railway logs` says why, the next attempt comes
    uv run --frozen python -m fv.repair new-key flaconvault-1.txt
    uv run --frozen python -m fv.repair new-key flaconvault-2.txt
    ```
-2. A private bucket in the EU, at another company than the server's. Before the first upload: object lock on (often only possible while the bucket is being made), with a default retention of 62 days in compliance mode, so that until then nobody can delete a copy, whoever has our passwords. And a lifecycle rule that deletes the files after 70 days.
+2. A private bucket in the EU, at another company than the server's. The web app's privacy page names Backblaze, in Amsterdam, and the 70 days: with another storage, change it there first (`apps/web/src/app/privacy/page.tsx`). Before the first upload: object lock on (often only possible while the bucket is being made), with a default retention of 62 days in compliance mode, so that until then nobody can delete a copy, whoever has our passwords. And a lifecycle rule that deletes the files after 70 days.
 3. A key for this one bucket that can write and not read ("Write Only" at Backblaze B2). The lock keeps it from deleting anything.
 4. The variables. `FV_BACKUP_KEY` comes from stdin and never stands on a command line: `railway variable set FV_BACKUP_KEY --stdin --service verify`.
 5. A minute or two after the start, `GET /health` shows `"backup": {"enabled": true, "ok": true, …}`, and the first file is in the bucket. Look at its lock date there: it should be about 62 days ahead.
@@ -325,6 +325,16 @@ The verifier goes first, so the new web app goes live in front of the verifier o
 5. The checks under [After both are up](#after-both-are-up). `NEXT_PUBLIC_EXPERT_PAGES` stays unset on Vercel.
 
 On its first start the verifier adds the column `passports.chain_copy` and replaces the invented shop "Parfümerie X, Düsseldorf" by "FlaconVault" on the passes that were created with it.
+
+**The release with sealing, in this order.** Everything stays off until it is switched on, and nothing here needs a blockchain. The marketplace's repository has a script that does these steps one by one and asks before each.
+
+1. `zsh scripts/p1-rollout.sh deploy`, as above. On its first start the verifier adds the columns and tables of sealing. Without `FV_MARKET_KEYS` and `STAFF_URL` a visitor sees no difference, and `/api/sealing/…` answers 503 `sealing_off`.
+2. The marketplace's new version. Without its key it says that sealing is off.
+3. The [backup](#backup), up to its first copy and one restore. Not later than the first bottle.
+4. `FV_MASTER_KEYS` with the key the stickers for bottles are written with, before step 5: only the newest key can seal. `GET /health` shows its number as `chipKey`.
+5. `FV_MARKET_KEYS` with the marketplace's public key, then the private one there. `GET /health` shows the numbers as `marketKeys`.
+6. `STAFF_URL` for the web app, and `zsh scripts/p1-rollout.sh deploy` once more. From now on a bottle can be sealed.
+7. The first bottle: tap the seal, seal it, tap it again: "Seal genuine", and its pass says who sealed it.
 
 Changing variables:
 

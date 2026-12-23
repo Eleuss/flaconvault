@@ -283,6 +283,7 @@ test("privacy: what a tap stores, and that the copies from the test phase can't 
   assert.match(text, /We no longer make these copies\. Nobody can delete the ones made before, and neither can we\./);
   assert.match(text, /The country can be worked out from the copy\./);
   assert.match(text, /In your browser we store nothing\./);
+  assert.match(text, /an encrypted copy of it can also be stored at Backblaze, in Amsterdam\. Only we can open it\. It is deleted after 70 days\./);
   assert.equal(links["Our main privacy page"], "https://flaconvault.com/privacy");
   assert.match(text, /FlaconVault is responsible for your data\. .* Before the store opens, it will also have our address\./);
   assert.equal(links["contact FlaconVault"], CONTACT_URL);

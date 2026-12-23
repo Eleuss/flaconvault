@@ -2,7 +2,8 @@
 In-process per-IP rate limiting (token buckets) as FastAPI dependencies.
 
   * `rate_limit` — every POST route and GET /t: FV_RATE_LIMIT_PER_MIN requests per minute and client IP (default 60,
-    burst = the same number). Over the limit → 429 `rate_limited`.
+    burst = the same number). Over the limit → 429 `rate_limited`. GET /t calls it itself and answers a browser with a
+    redirect to the web app instead (fv.routes_tag).
   * `report_allowed(request)` — the stricter bucket for unverified SEAL_DEAD reports (FV_REPORT_LIMIT_PER_HOUR,
     default 3 per hour and IP). Over the limit → 429 `report_limited`.
   * byte budgets (`allows` / `spend`, used by fv.media_store for /api/media) and the per-client cap on transaction
@@ -193,7 +194,7 @@ setting = _setting
 
 
 def rate_limit(request: Request) -> None:
-    """Dependency for every POST route and GET /t."""
+    """Dependency of every POST route and the resume GETs; GET /t calls it directly."""
     lim, key = _limiter(request, "default"), client_key(request)
     if not lim.hit(key):
         raise HTTPException(429, "rate_limited", headers={"Retry-After": str(lim.retry_after(key))})

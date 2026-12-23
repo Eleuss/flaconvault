@@ -23,6 +23,9 @@ uv run uvicorn fv.main:app --port 8787 --reload
   simulator (or `FV_SEED_DEMO=true`) is on — seeded from `docs/seed/passports.json` (3 passports, 35 events,
   4 virtual tags). Seed scans are signed with a throwaway key generated for that run (`server.keyId` 0, never
   registered on chain) and every seeded row carries `payload.seed = true`. A production verifier never seeds.
+* Without demo data every start replaces the seed's invented shop "Parfümerie X, Düsseldorf", which early runs of
+  `scripts/bind-chip.ts` wrote on real passes as their issuer label, by "FlaconVault" (`replace_placeholder_shop` in
+  `fv/db.py`; the log names the number of passes, a later start finds none).
 * `uv run python -m fv.seed` wipes and re-seeds (refused unless the simulator or `FV_SEED_DEMO` is on);
   `POST /api/dev/reset` with `x-admin-token: $FV_ADMIN_TOKEN` does the same at runtime (403 without a configured
   token, also locally).
@@ -55,9 +58,9 @@ uv run uvicorn fv.main:app --port 8787 --reload
 | `FV_VERIFIER_HOST` | `http://localhost:8787` | host baked into simulator tag URLs |
 | `FV_CORS_ORIGINS` | `http://localhost:3000` | comma-separated allow-list; responses to these origins carry `Access-Control-Expose-Headers: Retry-After`, so the web can read the `Retry-After` of a 429/503 |
 | `FV_SOLANA_RPC` | `https://api.devnet.solana.com` | JSON-RPC used by the reconcile job and `/api/registry` (local validator: `http://127.0.0.1:8899`) |
-| `FV_PROGRAM_ID` | — | `flacon` program id; empty = reconcile disabled, `/api/sites` falls back to the seed sites, tx-backed `POST /api/events` → 503 `chain_not_configured` |
+| `FV_PROGRAM_ID` | — | `flacon` program id; empty = no chain: taps and checks are saved all the same, the reconcile job only cleans up, `/api/sites` falls back to the seed sites, tx-backed `POST /api/events` → 503 `chain_not_configured` |
 | `FV_ESCROW_PROGRAM_ID` | `9vabByStbAqKH6sM6fuf8HhfGZbV3993Ncp3uZScexKL` | escrow program whose transactions back LIST…DISPUTE events |
-| `FV_RECONCILE_INTERVAL_S` | `60` | seconds between reconcile cycles; `0` = manual `POST /api/reconcile` only |
+| `FV_RECONCILE_INTERVAL_S` | `60` | seconds between reconcile cycles (without `FV_PROGRAM_ID` a cycle is only the clean-up of photos nobody references); `0` = manual `POST /api/reconcile` only |
 | `FV_RECONCILE_TIMEOUT_S` | `600` | a SCAN(pending) without ScanProof PDA after this long → `failed` |
 | `FV_ARWEAVE` | `false` | upload seal frames and ScanProof bundles to Arweave via the Irys sidecar |
 | `FV_IRYS_KEY` | — | path to a Solana keypair json, or `default` = `~/.config/solana/id.json` |
@@ -66,13 +69,13 @@ uv run uvicorn fv.main:app --port 8787 --reload
 | `FV_IRYS_NETWORK` | `devnet` | `devnet` \| `mainnet` |
 | `FV_NODE_BIN` | auto | node binary for the sidecar (`~/.local/node/bin/node`, else `PATH`) |
 | `FV_SDM_LRP` | `false` | accept 24-byte (LRP) `picc_data`; production stickers are AES, so LRP input is refused by default |
-| `FV_RATE_LIMIT_PER_MIN` | `60` | requests per minute and client (IPv4 address, IPv6 /64) for every POST route — the `/api/dev/*` simulator routes included — `GET /t` and the resume `GET` (429 `rate_limited`, `Retry-After`) |
+| `FV_RATE_LIMIT_PER_MIN` | `60` | requests per minute and client (IPv4 address, IPv6 /64) for every POST route — the `/api/dev/*` simulator routes included — `GET /t` and the resume `GET` (429 `rate_limited`, `Retry-After`; `GET /t` sends a browser to the web app instead) |
 | `FV_REPORT_LIMIT_PER_HOUR` | `3` | unverified SEAL_DEAD reports per hour and client IP (429 `report_limited`) |
 | `FV_TRUSTED_PROXY_HOPS` | `1` | proxies in front of the app; the client IP is taken from `X-Forwarded-For` only when the socket peer is a private (platform proxy) address |
 | `FV_MAX_JSON_BODY` | `65536` | request body limit in bytes for every route and method except `POST /api/media` (which checks its own `Content-Length`): ASGI middleware in front of routing and JSON parsing, chunked bodies counted as they stream in; 413 `request_too_large`, with CORS headers so the browser can read it |
 | `FV_BUILD_SHA` | `RAILWAY_GIT_COMMIT_SHA` | commit shown as `build` by `GET /health`. Deploys are manual `railway up` uploads, which set no commit: set it to `git rev-parse HEAD` before each deploy ([`docs/deploy.md`](../../docs/deploy.md#deploying)); `RAILWAY_GIT_COMMIT_SHA` only counts when it is unset |
 | `FV_CLUSTER` | `devnet` | `devnet` · `mainnet` · `localnet`: the `cluster_tag` of every FVSCAN2 the verifier signs; must equal `HolderConfig.cluster_tag` on chain (the relay stops with `cluster_mismatch` otherwise) |
-| `FV_RELAY_ENABLED` | `false` (unset or empty = false) | kill switch of the [public-record relay](#public-record-relay): nothing is ever sent while false (relay rows end `failed` / `relay_off`, the scans stay off chain) |
+| `FV_RELAY_ENABLED` | `false` (unset or empty = false) | kill switch of the [public-record relay](#public-record-relay), which copies scans to Solana, and only those of passes with a copy: nothing is ever sent while false (relay rows end `failed` / `relay_off`). It has no say in what is saved in our own database |
 | `FV_RELAYER_KEY` | — | **secret** Solana keypair JSON (64 numbers): fee payer of relay transactions only, no program authority. Required with `FV_RELAY_ENABLED=true` |
 | `FV_HOLDER_KEY` | — | **secret** keypair JSON for P2 (holder moves); parsed and validated only, its public key is shown in `/api/admin/status` |
 | `FV_ISSUER_KEY` | — | **secret** keypair JSON of a registry partner for sealing (P2); parsed and validated only |
@@ -109,18 +112,18 @@ Hashes in responses are `0x` + lowercase hex (32 bytes); in the DB they are stor
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health` | `{ok, keyId, pubkeyHex, simulator, programId, build, arweave:{enabled, ok, problem, lastOkAt, lastErrorAt, lastErrorCode, failures, balanceSol, balanceOk}}` — the Arweave part is status only: `problem` is a code (`key_missing`, `key_invalid`, `key_file_missing`, `sidecar_missing`, `sidecar_dependencies_missing`, `node_missing`), never a path, key, wallet address or sidecar output (full detail in `/api/admin/status`). Also `cluster` (`FV_CLUSTER`) and `relay: {enabled, ok}` — `ok` = enabled, the on-chain HolderConfig read with a matching cluster tag, relayer balance not low, daily budget left; no balances, no keys. It answers with the relay off too (the web's TapGate checks it before forwarding a tap) |
-| GET | `/t?uid&ctr&cmac` or `/t?picc_data&cmac[&enc]` | Real tag landing (plain mirror, or encrypted SUN from the NFC Developer App — `enc` is decrypted and ignored). Checks CMAC + counter (**consumes**: advances `seals.last_counter`), logs a Tier-0 SCAN event when VALID and a `taps` row (random id in [2^32, 2^53), so ids cannot be enumerated) for every hit with a parsable chip UID; hits without one are not stored (`tapId` null). INVALID taps are deleted after 24 h. A VALID tap on a dead seal is answered and stored as `NO_RESPONSE` (no token, no sighting). A VALID tap gets a one-time adoption token (`secrets.token_urlsafe(16)`, only its sha256 is stored). `Accept: application/json` or `&format=json` → tap JSON (+ `tapToken` when VALID); otherwise `302 → ${FV_WEB_URL}/t?tap=<tapId>&k=<token>` (no `k` unless VALID) |
-| GET | `/api/tap/<tapId>` | Stored tap `{tapId, ts, verdict, counter, uid, serial, serialHash, uidHash, sealKind, sealDead, message}` — `uid` only when the verdict is `UNREGISTERED` (else `null`); never the token — plus `record`, the [public-record](#public-record-relay) state of the tap (its TAP, or the CHECK that replaced it) or `null`; `GET /t?format=json` carries it too |
+| GET | `/t?uid&ctr&cmac` or `/t?picc_data&cmac[&enc]` | Real tag landing (plain mirror, or encrypted SUN from the NFC Developer App — `enc` is decrypted and ignored). Checks CMAC + counter (**consumes**: advances `seals.last_counter`), logs a Tier-0 SCAN event when VALID and a `taps` row (random id in [2^32, 2^53), so ids cannot be enumerated) for every hit with a parsable chip UID; hits without one are not stored (`tapId` null). INVALID taps are deleted after 24 h. A VALID tap on a dead seal is answered and stored as `NO_RESPONSE` (no token, no sighting). A VALID tap gets a one-time adoption token (`secrets.token_urlsafe(16)`, only its sha256 is stored). `Accept: application/json` or `&format=json` → tap JSON with [`record` and `copy`](#record-and-copy) (+ `tapToken` when VALID); otherwise `302 → ${FV_WEB_URL}/t?tap=<tapId>&k=<token>` (no `k` unless VALID). A browser never stays on this service: over the rate limit, which is checked before the tap is used, `302 → ${FV_WEB_URL}/t?error=busy` with the parameters the tap came with (`uid`, `ctr`, `cmac`, `picc_data`, `enc`), so the same tap can be tried again; after an unexpected error `302 → ${FV_WEB_URL}/t?error=failed`. A JSON caller gets the 429 `rate_limited` (`Retry-After`) or the 500 |
+| GET | `/api/tap/<tapId>` | Stored tap `{tapId, ts, verdict, counter, uid, serial, serialHash, uidHash, sealKind, sealDead, message}` — `uid` only when the verdict is `UNREGISTERED` (else `null`); never the token — plus [`record` and `copy`](#record-and-copy) of the tap, as in `GET /t?format=json` |
 | POST | `/api/session` | `{}` → `{nonce: "0x…", issuedAt, expiresAt, ttl}` (32 random bytes, single use) |
 | POST | `/api/preview` | `{uid, ctr, cmac}` → non-consuming check `{verdict, counter, serial, serialHash, uidHash, sealKind, sealDead, message}` |
 | POST | `/api/verify` | Scan flow step 7 — see below |
 | GET | `/api/verify/<eventId>?token=<resumeToken>` | The same JSON as the VALID `/api/verify` answer while that SCAN is still `pending` (constant-time token compare); anything else → 404 `resume_not_found` (a relay scan too). Used by the wallet-app resume link `/scan?resume=<eventId>.<token>` |
-| GET | `/api/verify/<eventId>/record?token=<resumeToken>` | A relay scan's public-record state in any state: `{eventId, record}` (`record` null when nothing was queued, e.g. a void passport); anything else → 404 `record_not_found` (constant-time token compare, rate limited like the resume link) |
+| GET | `/api/verify/<eventId>/record?token=<resumeToken>` | What became of a relay scan, in any state: `{eventId, record, copy}`, see [`record` and `copy`](#record-and-copy); anything else → 404 `record_not_found` (constant-time token compare, rate limited like the resume link) |
 | POST | `/api/media` | multipart `file` (or `files`) plus the field `nonce` = the current session nonce (unexpired and not yet used by `/api/verify`, else 403 `media_nonce_invalid`). `Content-Length` is required (411) and checked before the body is read, together with the free space (507 `storage_full`) and the byte budgets per client (429 `media_limited`) and per server (503 `media_busy`), see the `FV_MEDIA_*` settings. At most 6 files per upload and per nonce (413), ≤ 8 MB each (413), only `image/jpeg`, `image/png`, `image/webp` (415) → `{sha256: "0x…", ar, url, arPreview, bytes, files}`. Several files are hashed as one concatenation in upload order. The upload is only **staged** under its nonce (`<FV_MEDIA_DIR>/staging/<nonce>/`): a VALID `/api/verify` that consumes this nonce with `mediaHash` = this sha256 keeps it (`<sha256>.bin`, a `media` row, the first of several frames as `<sha256>.preview.<ext>`); everything else staged under the nonce is deleted then, or once the nonce has expired. A scan can only commit to photos uploaded under its own nonce: `/api/verify` answers 422 `media_not_uploaded` for any other `mediaHash` (a hash is public, so naming one must never get another scan's photos archived). Nothing is uploaded to Arweave here, so `ar`/`url`/`arPreview` (and `bundle.media[0].ar` of the scan) are `null` unless the same bytes were archived for an earlier scan: with `FV_ARWEAVE=true` the reconcile job's archiving queue uploads the file (`ar`/`url`) once its scan is confirmed; several image frames additionally upload the first frame alone as `arPreview` (viewable thumbnail); a single image is its own preview. Kept frames no scan references any more expire after `FV_MEDIA_RETENTION_S` |
 | POST | `/api/events` | Client-reported events — verified against the chain, see [`POST /api/events`](#post-apievents) below |
 | GET | `/api/passport/<serial>` | Passport + timeline (shape below), 404 if unknown or not a valid serial |
 | GET | `/api/passport/<serial>/metadata.json` | Metaplex-style metadata for the passport's Core asset `uri`: `{name, symbol, description, image, external_url, attributes, properties}` |
-| GET | `/api/passports` | `[{serial, brand, name, grade, void, scanCount, lastEventTs}]` (confirmed events only; `lastEventTs` ignores pending events) |
+| GET | `/api/passports` | `[{serial, brand, name, grade, void, example, scanCount, lastEventTs}]` (confirmed events only; `lastEventTs` ignores pending events) |
 | POST | `/api/reconcile` | Header `x-admin-token: $FV_ADMIN_TOKEN` (403 otherwise / when unset). Run one reconcile cycle now (§10) → `{checked, confirmed, recovered, failed, pending, mismatched, ignoredAccounts, refreshed:{passports, seals}, registry, escrow, arweave, media:{staging, rows, files, bytes}, enabled}` |
 | GET | `/api/admin/status` | Admin token. Key mode, simulator/seed flags, program ids and the full Arweave status `{enabled, configured, problem, uploads, failures, consecutiveFailures, lastOkAt, lastErrorAt, lastErrorCode, lastError, probe}`, and `relay: {enabled, cluster, holderConfigCluster, relayer, holderKey, issuerKey, balanceLamports, lowBalance, spentTodayLamports, dailyCapLamports, queued, sending, recorded24h, overCap24h, failed24h, lastError}` (public keys only, `lastError` a short code) |
 | POST | `/api/admin/purge-seed?dry_run=true` | Admin token. Report (default) or, with `dry_run=false`, delete what the demo seed put into this database — see [Removing seed data](#removing-seed-data-from-a-deployed-database) |
@@ -200,23 +203,39 @@ was given up (`relay_tx.earlier_sigs` not empty: it may have landed unseen).
 `anchor: "relay"` signs an FVSCAN2 (purpose CHECK, actor NONE = a visitor, `cluster_tag` from `FV_CLUSTER`,
 `program_id` from `FV_PROGRAM_ID` or the default flacon id) over the v2 bundle — no note, city, platform or attester
 pubkey; those stay in the SQLite payload only and `GET /api/passport` never shows them for a relay scan (its
-`location.city` is null) — stores the SCAN `pending` and queues it for the relayer (due now). A
-CHECK that adopts a `/t` tap (`tapId`) replaces that tap's queued TAP (same counter) when the seal's CHECK cap allows,
-otherwise it is kept off chain (`over_cap`) and the TAP stays queued. `anchor: "wallet"` adopting a tap replaces its
-queued TAP (the wallet's v1 scan uses the counter). Only a queued TAP that was never sent is replaced: one that counts
-as sent (above) answers `REPLAY` on both paths and stays. A visitor scan never changes the passport grade, void flag or
-header. Every answer adds `anchor`, `purpose` and `actorKind` (null for wallet), `cluster` (`"DEVNET"` …) and `record`
-(null for wallet and for non-VALID answers). For relay, `msgHex` / `serverSig` are the 256-byte FVSCAN2 and its
-signature, `bundle` / `bundleHash` the v2 bundle; `resumeToken` reads `GET /api/verify/<eventId>/record`.
+`location.city` is null) — and stores the SCAN `confirmed`: it is saved, and takes the place of the `/t` sighting whose
+tap it adopted. On a pass with a copy ([public-record relay](#public-record-relay)) it is queued for the relayer as well
+(due now), which changes nothing about its record. There, a CHECK that adopts a `/t` tap (`tapId`) replaces that tap's
+queued TAP (same counter) when the seal's CHECK cap allows, otherwise it is kept off chain (`over_cap`) and the TAP stays
+queued. `anchor: "wallet"` adopting a tap replaces its queued TAP (the wallet's v1 scan
+uses the counter). Only a queued TAP that was never sent is replaced: one that counts as sent (above) answers `REPLAY`
+on both paths and stays.
+
+A visitor scan never changes the passport grade, void flag or header. Every answer adds `anchor`, `purpose` and
+`actorKind` (null for wallet), `cluster` (`"DEVNET"` …), and [`record` and `copy`](#record-and-copy). For relay, `msgHex`
+/ `serverSig` are the 256-byte FVSCAN2 and its signature, `bundle` / `bundleHash` the v2 bundle; `resumeToken` reads
+`GET /api/verify/<eventId>/record`.
+
+### `record` and `copy`
+
+`GET /t` (JSON), `GET /api/tap/<tapId>`, `POST /api/verify` and `GET /api/verify/<eventId>/record` say with the same two
+fields what became of a tap or a check. A tap of a pass with a copy:
 
 ```json
-"record": { "state": "pending", "purpose": "CHECK", "eventId": 123, "dueAt": 1790000300, "txSig": null, "reason": null, "cluster": "DEVNET" }
+"record": { "state": "saved", "eventId": 123, "purpose": "TAP" },
+"copy": { "state": "pending", "purpose": "TAP", "eventId": 123, "dueAt": 1790000300, "txSig": null, "reason": null, "cluster": "DEVNET" }
 ```
 
-`state`: `pending` (queued or sending; `dueAt` set) · `recorded` (`txSig` = the relay transaction) · `over_cap`
-(`reason` `seal_daily` or `budget`) · `failed` (`reason` `relay_off`, `expired`, `not_on_chain`, `no_holding`,
-`counter_used`, `rejected` or `cluster_mismatch`). A recorded relay CHECK is `confirmed` with that `tx_sig`; an
-`over_cap` / `failed` one is `confirmed` without (a genuine scan kept off chain, never `failed`).
+* `record` (`fv/record.py`) is about our own database, which alone decides whether something is saved: the `confirmed`
+  SCAN event of the check, or for a tap the newest one with its seal and counter (`purpose` `CHECK` when a check took
+  the tap's place). The chain has no say in it for a tap or a relay CHECK, with a copy or without.
+* `copy` is the copy on Solana, `null` on a pass without one, which is the default. `state`: `pending` (queued or
+  sending; `dueAt` set) · `recorded` (`txSig` = the relay transaction) · `over_cap` (`reason` `seal_daily` or `budget`)
+  · `failed` (`reason` `relay_off`, `expired`, `not_on_chain`, `no_holding`, `counter_used`, `rejected` or
+  `cluster_mismatch`). A recorded copy adds its `tx_sig` to the event; an `over_cap` / `failed` one changes nothing
+  there (a genuine scan kept off chain).
+
+Both are `null` for every verdict but VALID, and for a wallet scan that is still `pending`.
 
 ### `POST /api/events`
 
@@ -261,8 +280,8 @@ write text into the timeline).
   signer. On success the event turns `confirmed`, attester, tier, role and site are taken from the `record_scan` args
   (`payload.confirmed = {attester, tier, role, siteId, source, mismatch}`), and the passport grade / attester stats
   are applied once. The same `txSig` again → 200 (idempotent); any
-  other change of a confirmed event → 409 `event_confirmed`. A public-record (relay) scan is never confirmed this way
-  (422): the relayer records it.
+  other change of a confirmed event → 409 `event_confirmed`. A relay scan is never confirmed this way (422): it needs no
+  wallet's transaction.
 * **SEAL_DEAD report** without `txSig`: `{serial, type: "SEAL_DEAD", nonce, sealUidHash?, payload?}` with an unused,
   unexpired `/api/session` nonce (consumed; 403 `nonce_invalid`). Stored with status `reported` — it does not void the
   passport, does not mark the seal dead and does not affect `sealStatus`; the claimed reporter is kept as
@@ -296,7 +315,7 @@ Other codes the web maps: 403 `not_partner` (`/api/verify`), 422 `purpose_invali
 ```json
 { "serial": "SN-2026-000001", "serialHash": "0x…", "brand": "Roja Parfums", "name": "Haute Luxe", "batch": "4A12",
   "asset": "<pubkey|null>", "issuer": "<pubkey|null>", "issuerLabel": "Parfümerie X, Düsseldorf",
-  "grade": 0, "void": false, "createdAt": 1789459200,
+  "grade": 0, "void": false, "createdAt": 1789459200, "example": true,
   "seals": [ { "uidHash": "0x…", "kind": 1, "lastCounter": 14, "dead": false, "attachedAt": 1789459500 } ],
   "sealStatus": "INTACT | NO_RESPONSE | OPENED",
   "stats": { "scanCount": 14, "attesterCount": 3, "certifiedCount": 1, "onChainScanCount": 9, "counter": 14 },
@@ -306,6 +325,9 @@ Other codes the web maps: 403 `not_partner` (`/api/verify`), 422 `purpose_invali
                 "status": "confirmed", "sealUidHash": null, "payload": { … }, "arBundle": null, "arMedia": null,
                 "gradeAfter": 0, "location": { "country": "DE", "city": "Düsseldorf" } } ] }
 ```
+
+`example` marks the sample and test passes that exist in the live database (a fixed list, `EXAMPLE_SERIALS` in
+`fv/views.py`); it is `false` for every other pass.
 
 Each SCAN event also carries `scanBy` — `"VISITOR"` (a public-record visitor scan, a Tier-0 sighting, a v1 scan whose
 verified attester is not a registry partner), `"HOLDER"`, `"PARTNER"` (a public-record partner scan, a v1 scan by a
@@ -365,9 +387,9 @@ return `null` links — the scan flow never breaks because of Arweave — but th
 logged as errors, classified (`insufficient_balance`, `timeout`, `sidecar_unavailable`, `key_invalid`,
 `upload_failed`) and reported by `GET /health` (`arweave`: status flags and codes only) and `GET /api/admin/status`
 (full text, last error, balance probe); startup logs a misconfiguration
-(`FV_ARWEAVE=true` without a key, sidecar dependencies or node missing) as an error, and the background loop probes the
-Irys balance hourly (`fund.mjs --dry-run`, read-only). The sidecar gets a minimal environment (no `FV_*` variable, no
-secret; the key only as a 0600 file path).
+(`FV_ARWEAVE=true` without a key, sidecar dependencies or node missing) as an error, and with `FV_PROGRAM_ID` (nothing is
+archived without it) the background loop probes the Irys balance hourly (`fund.mjs --dry-run`, read-only). The sidecar
+gets a minimal environment (no `FV_*` variable, no secret; the key only as a 0600 file path).
 
 Uploads happen in one place only: the **archiving queue** the reconcile job runs after each cycle's write
 transaction (`arweave.backfill`). No request waits for the sidecar — `POST /api/media` and the confirming
@@ -395,9 +417,10 @@ currently free, larger ones are paid from the funded Irys balance (~0.0005 SOL p
 
 ## Reconcile job (briefing §10)
 
-Runs in the FastAPI lifespan every `FV_RECONCILE_INTERVAL_S` (first cycle 5 s after start) when `FV_PROGRAM_ID` is
-set, and on `POST /api/reconcile` (admin token; without `FV_PROGRAM_ID` that only runs step 6). All RPC reads happen before the single write transaction of a
-cycle, which re-checks each event's status (a parallel `POST /api/events` confirmation is never applied twice).
+Runs in the FastAPI lifespan every `FV_RECONCILE_INTERVAL_S` (first cycle 5 s after start; `0` = no loop) and on
+`POST /api/reconcile` (admin token). Without `FV_PROGRAM_ID` a cycle is only the clean-up: step 6, and the expiry of
+step 7. All RPC reads happen before the single write transaction of a cycle, which re-checks each event's status (a
+parallel `POST /api/events` confirmation is never applied twice).
 
 1. **SCAN events** — every `pending` one and every `failed` one of the last 24 h (the web app keeps a signed scan
    anchorable) with a `seal_uid_hash` and a payload `counter` — derive `ScanProof ["scan", seal_pda, counter u32le]`
@@ -429,14 +452,14 @@ cycle, which re-checks each event's status (a parallel `POST /api/events` confir
    still counts, and a final state is never moved back) → `escrows_ok` (RELEASED) / `escrows_disputed` (DISPUTE) for
    seller and buyer, recomputed from that one table.
 5. **Arweave**: the archiving queue (see [Arweave](#arweave-irys-devnet)), nothing while a global failure backs off.
-6. **Media retention** (`media_store.retention`, also without `FV_PROGRAM_ID` on `POST /api/reconcile`): staging
+6. **Media retention** (`media_store.retention`; it needs no chain, so it runs without `FV_PROGRAM_ID` too): staging
    directories of expired or used session nonces, then — unless `FV_MEDIA_RETENTION_S=0` — kept frames (blob, preview,
    `media` row) older than `FV_MEDIA_RETENTION_S` that no pending or confirmed event references and no failed scan the
    job may still recover (24 h), and blob files without a `media` row whose mtime is that old. At most 200 rows and 200
    files per cycle, in one write transaction, so a parallel `/api/verify` keeping the same bytes never loses its file.
    Only `<sha256>.bin` / `<sha256>.preview.<ext>` names are ever deleted.
 7. **Public record**: queued relay rows past their deadline → `failed` / `expired` (also with the relay off or without
-   `FV_PROGRAM_ID`, so no relay scan stays pending; a row with earlier attempts only after their
+   `FV_PROGRAM_ID`, so no copy stays pending; a row with earlier attempts only after their
    `getSignatureStatuses` look-up, which records it instead if one of them landed), then `sending` rows are confirmed
    like the relay loop does and through the same RPC client (`confirm_sending` with `FV_SOLANA_RPC` plus
    `FV_SOLANA_RPC_FALLBACK`, so the fallback is asked before an attempt is given up; no RPC call without such rows).
@@ -450,9 +473,12 @@ cycle, which re-checks each event's status (a parallel `POST /api/events` confir
 
 ## Public record relay
 
-`fv/relayer.py` (spec `docs/public-record.md` §9) is the only code in the verifier that sends transactions. A genuine
-iPhone tap becomes a public on-chain record without a wallet, account, fee or signature from the visitor: the verifier
-signs the scan as FVSCAN2 and the relayer key (`FV_RELAYER_KEY`, fee payer only) sends
+`fv/relayer.py` (spec `docs/public-record.md` §9) is the only code in the verifier that sends transactions. It copies
+scans to Solana, and only those of a pass with a copy: `passports.chain_copy = 1`. The default is 0, and nothing sets
+the column yet. Taps and checks of every other pass are saved in our own database at once ([`record`](#record-and-copy)),
+get no relay row, and nothing is sent for them. On a pass with a copy, a genuine iPhone tap becomes a public on-chain
+record without a wallet, account, fee or signature from the visitor: the verifier signs the scan as FVSCAN2 and the
+relayer key (`FV_RELAYER_KEY`, fee payer only) sends
 
 ```
 [SetComputeUnitLimit(FV_RELAY_CU_LIMIT), SetComputeUnitPrice(p), Ed25519(scan key, FVSCAN2), record_scan_v2(key_id)]
@@ -465,10 +491,10 @@ in no instruction's account list, the Ed25519 data with the scan key over a 256-
 price at most `FV_RELAY_MAX_PRIORITY_MICROLAMPORTS`. Anything else is refused.
 
 * **What is queued** (`relay_tx`, one row per scan, signed once when the row is created with `ts` = the time of the
-  check): a VALID `/t` tap of a registered, live seal → a TAP (tier-0 sighting, visitor), due 185 s later (after the
-  180 s adopt window); a relay `POST /api/verify` → a CHECK, due now. No row for a void passport, a dead seal or an
-  unregistered tag. Idempotency: at most one live row (`queued`, `sending`, `recorded`) per (seal, counter) — a partial
-  unique index.
+  check), only on a pass with a copy: a VALID `/t` tap of a registered, live seal → a TAP (tier-0 sighting, visitor), due
+  185 s later (after the 180 s adopt window); a relay `POST /api/verify` → a CHECK, due now. No row for a pass without a
+  copy, a void passport, a dead seal or an unregistered tag. Idempotency: at most one live row (`queued`, `sending`,
+  `recorded`) per (seal, counter) — a partial unique index.
 * **Caps**: a visitor gets at most 3 TAPs and 1 CHECK per seal per rolling 24 h on the public record (code constants;
   more are kept off chain as `over_cap` / `seal_daily`); a global fee cap per UTC day (`FV_RELAY_DAILY_LAMPORTS`,
   table `relay_budget`, estimate `2 × 5000 + ⌈price × CU limit / 10⁶⌉`, corrected by the paid `meta.fee`).
@@ -601,6 +627,7 @@ fv/arweave.py     Irys sidecar wrapper, bundle archiving                    irys
 fv/chain.py       PDAs (solders), Anchor account decoders, JSON-RPC       fv/reconcile.py   §10 reconcile cycle
 fv/txverify.py    getTransaction checks behind POST /api/events          fv/routes_admin.py /api/admin/status, /api/admin/purge-seed
 fv/ratelimit.py   per-IP token buckets (FV_RATE_LIMIT_PER_MIN …)          fv/bodylimit.py   request body size limit (ASGI)
+fv/record.py      the own record: what is saved in our database (`record`)
 fv/relayer.py     public-record relay: queue, caps, shape allowlist, send fv/tickets.py     site attester tickets (P1: stub)
 config.py         SDMMAC_PARAM for libsdm                                libsdm/           vendored icedevml/sdm-backend (MIT)
                                                                          tests/            pytest suite

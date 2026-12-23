@@ -1,6 +1,7 @@
 """Public-record relay (docs/public-record.md §9): queueing, caps, the shape allowlist, sending and confirming through a fake
 RPC (no network: every sent transaction is recorded and decoded), the API contract and the event invariants. Keys: the
-documented TEST scan key and freshly generated ephemeral keypairs only."""
+documented TEST scan key and freshly generated ephemeral keypairs only. Every pass here has a copy (attach); passes
+without one, the default, are in test_own_record.py."""
 import hashlib
 import json
 import logging
@@ -210,7 +211,10 @@ def run(c, now):
 
 
 def attach(c, serial: str = SERIAL) -> str:
+    """A virtual tag on `serial`, whose scans are copied to the chain from now on (the default is no copy)."""
     uid = c.post("/api/dev/tag", json={"serial": serial, "kind": 1}).json()["uid"]
+    with c.app.state.db.connect() as conn:
+        conn.execute("UPDATE passports SET chain_copy=1 WHERE serial=?", (serial,))
     if hasattr(c, "fake"):
         plant_chain(c.fake, uid, serial=serial)
     return uid
@@ -240,6 +244,11 @@ def body(c, *, tap=None, tap_id=None, token=None, anchor="relay", **over):
         b.update(tapId=tap_id, tapToken=token)
     b.update(over)
     return b
+
+
+def saved(event_id: int, purpose: str) -> dict:
+    """`record` of a scan that is saved in our own database."""
+    return {"state": "saved", "eventId": event_id, "purpose": purpose}
 
 
 def rows(c) -> list[dict]:
@@ -280,11 +289,14 @@ def test_kill_switch_is_off_unless_set(client, monkeypatch):
     (row,) = rows(client)
     assert row["status"] == "failed" and row["reason"] == "relay_off" and len(bytes.fromhex(row["msg_hex"])) == 256
     assert proof.verify(SCAN_PUB, bytes.fromhex(row["msg_hex"]), bytes.fromhex(row["server_sig"]))
-    rec = client.get(f"/api/tap/{tap_id}").json()["record"]
+    shown = client.get(f"/api/tap/{tap_id}").json()
+    rec = shown["copy"]
     assert rec["state"] == "failed" and rec["reason"] == "relay_off" and rec["purpose"] == "TAP" and rec["txSig"] is None
+    assert shown["record"] == saved(row["event_id"], "TAP")
     # a relay CHECK with the relay off: an off-chain scan right away (confirmed, no tx), never failed
     v = client.post("/api/verify", json=body(client, tap_id=tap_id, token=token)).json()
-    assert v["verdict"] == "VALID" and v["record"]["state"] == "failed" and v["record"]["reason"] == "relay_off"
+    assert v["verdict"] == "VALID" and v["copy"]["state"] == "failed" and v["copy"]["reason"] == "relay_off"
+    assert v["record"] == saved(v["eventId"], "CHECK")
     ev = event(client, v["eventId"])
     assert ev["status"] == "confirmed" and ev["tx_sig"] is None
     # relay_once does nothing and touches no RPC
@@ -322,7 +334,7 @@ def test_a_queued_check_wakes_the_loop(relay_client):
     assert first >= 1                                             # the first cycle at start
     uid = attach(c)
     tap = c.post("/api/dev/tap", json={"uid": uid}).json()
-    assert c.post("/api/verify", json=body(c, tap=tap)).json()["record"]["state"] == "pending"
+    assert c.post("/api/verify", json=body(c, tap=tap)).json()["copy"]["state"] == "pending"
     for _ in range(60):
         if len(c.loop_calls) > first:
             break
@@ -345,9 +357,10 @@ def test_tap_is_queued_after_the_adopt_window_sent_and_recorded(relay_client):
     m = proof.parse_message_v2(bytes.fromhex(row["msg_hex"]))
     assert (m["tier"], m["fill"], m["purpose"], m["actor_kind"], m["cluster_tag"], m["ts"]) == (0, 255, Purpose.TAP, 0, 3, ts)
     assert m["program_id"] == bytes(PID) and m["counter"] == 1 and m["media_hash"] == bytes(32)
-    rec = c.get(f"/api/tap/{tap_id}").json()["record"]
-    assert rec == {"state": "pending", "purpose": "TAP", "eventId": row["event_id"], "dueAt": ts + 185, "txSig": None,
-                   "reason": None, "cluster": "LOCALNET"}
+    shown = c.get(f"/api/tap/{tap_id}").json()
+    assert shown["copy"] == {"state": "pending", "purpose": "TAP", "eventId": row["event_id"], "dueAt": ts + 185, "txSig": None,
+                             "reason": None, "cluster": "LOCALNET"}
+    assert shown["record"] == saved(row["event_id"], "TAP")            # saved at once, whatever becomes of the copy
     # the sighting does not show the signed bytes while the TAP is not recorded
     sighting = [e for e in c.get(f"/api/passport/{SERIAL}").json()["events"] if e["id"] == row["event_id"]][0]
     assert "msgHex" not in sighting["payload"] and sighting["scanBy"] == "VISITOR" and sighting["purpose"] is None
@@ -375,20 +388,24 @@ def test_tap_is_queued_after_the_adopt_window_sent_and_recorded(relay_client):
     assert (after["grade"], after["void"], after["latest"]) == (before["grade"], before["void"], before["latest"])
     shown = [e for e in after["events"] if e["id"] == row["event_id"]][0]
     assert shown["txSig"] == row["sig"] and shown["purpose"] == "TAP" and shown["scanBy"] == "VISITOR"
-    rec = c.get(f"/api/tap/{tap_id}").json()["record"]
+    shown = c.get(f"/api/tap/{tap_id}").json()
+    rec = shown["copy"]
     assert rec["state"] == "recorded" and rec["txSig"] == row["sig"] and rec["dueAt"] is None
+    assert shown["record"] == saved(row["event_id"], "TAP")
     assert c.fake.calls.count("get_balance") == balance_reads + 1     # re-read after a recorded row (2 s after the last)
     run(c, ts + 189)
     assert c.fake.calls.count("get_balance") == balance_reads + 1     # otherwise at most every 60 s
 
 
-def test_t_json_carries_the_record(relay_client):
+def test_t_json_carries_record_and_copy(relay_client):
     c = relay_client
     uid = attach(c)
     tap = c.post("/api/dev/tap", json={"uid": uid}).json()
     j = c.get(f"/t?{urlparse(tap['url']).query}&format=json").json()
-    assert j["verdict"] == "VALID" and j["tapToken"] and j["record"]["state"] == "pending" and j["record"]["purpose"] == "TAP"
-    assert c.get("/t?uid=zz&ctr=1&cmac=00&format=json").json()["record"] is None
+    assert j["verdict"] == "VALID" and j["tapToken"] and j["copy"]["state"] == "pending" and j["copy"]["purpose"] == "TAP"
+    assert j["record"] == saved(rows(c)[0]["event_id"], "TAP")
+    j = c.get("/t?uid=zz&ctr=1&cmac=00&format=json").json()
+    assert j["record"] is None and j["copy"] is None
 
 
 def test_relay_transaction_has_exactly_the_allowlisted_shape(relay_client):
@@ -662,7 +679,7 @@ def test_accounts_decide_before_anything_is_sent(relay_client, plant, reason):
     (row,) = rows(c)
     run(c, row["due_at"])
     assert c.fake.sent == [] and (rows(c)[0]["status"], rows(c)[0]["reason"]) == ("failed", reason)
-    assert c.get(f"/api/tap/{tap_id}").json()["record"]["state"] == "failed" and budget(c, row["due_at"]) == 0
+    assert c.get(f"/api/tap/{tap_id}").json()["copy"]["state"] == "failed" and budget(c, row["due_at"]) == 0
 
 
 def test_rpc_errors_retry_with_backoff(relay_client):
@@ -700,7 +717,7 @@ def test_preflight_program_error_rejects_the_row(relay_client):
     assert run(c, row["due_at"])["sent"] == {"rejected": 1}
     r = rows(c)[0]
     assert (r["status"], r["reason"], r["lamports"], r["sig"]) == ("failed", "rejected", 0, None) and budget(c, row["due_at"]) == 0
-    assert event(c, r["event_id"])["tx_sig"] is None and c.get(f"/api/tap/{tap_id}").json()["record"]["reason"] == "rejected"
+    assert event(c, r["event_id"])["tx_sig"] is None and c.get(f"/api/tap/{tap_id}").json()["copy"]["reason"] == "rejected"
 
 
 def test_landed_with_an_error_is_rejected_and_paid(relay_client):
@@ -715,7 +732,7 @@ def test_landed_with_an_error_is_rejected_and_paid(relay_client):
     r = rows(c)[0]
     assert (r["status"], r["reason"], r["lamports"], r["sig"]) == ("failed", "rejected", 10_007, str(c.fake.sent[0].signatures[0]))
     assert budget(c, row["due_at"]) == 10_007 and event(c, r["event_id"])["tx_sig"] is None   # the fee was paid
-    rec = c.get(f"/api/tap/{tap_id}").json()["record"]
+    rec = c.get(f"/api/tap/{tap_id}").json()["copy"]
     assert rec["state"] == "failed" and rec["txSig"] is None and len(c.fake.sent) == 1
 
 
@@ -897,7 +914,7 @@ def test_a_landed_attempt_is_not_given_up_on_the_word_of_a_fallback_without_hist
     r = rows(c)[0]
     assert out["confirm"]["recorded"] == 1 and len(c.fake.sent) == 1
     assert (r["status"], r["reason"], r["sig"], r["lamports"]) == ("recorded", None, sig, FEE - 3) and budget(c, now) == FEE - 3
-    assert event(c, r["event_id"])["tx_sig"] == sig and c.get(f"/api/tap/{tap_id}").json()["record"]["txSig"] == sig
+    assert event(c, r["event_id"])["tx_sig"] == sig and c.get(f"/api/tap/{tap_id}").json()["copy"]["txSig"] == sig
 
 
 def test_counter_used_by_an_earlier_attempt_records_the_row_with_it(relay_client):
@@ -915,7 +932,7 @@ def test_counter_used_by_an_earlier_attempt_records_the_row_with_it(relay_client
     out = REAL_RELAY_ONCE(c.db, c.settings, rpc, c.state, now=now + 2)
     r = rows(c)[0]
     assert out["sent"] == {"wait": 1} and r["status"] == "queued" and r["due_at"] > now + 2
-    assert c.get(f"/api/tap/{tap_id}").json()["record"]["state"] == "pending"
+    assert c.get(f"/api/tap/{tap_id}").json()["copy"]["state"] == "pending"
     out = REAL_RELAY_ONCE(c.db, c.settings, rpc, c.state, now=r["due_at"])                  # the primary answers: it landed
     r = rows(c)[0]
     assert out["sent"] == {"recorded": 1} and len(c.fake.sent) == 1                         # nothing sent again
@@ -923,7 +940,7 @@ def test_counter_used_by_an_earlier_attempt_records_the_row_with_it(relay_client
     assert budget(c, now) == FEE - 3                                    # refunded when given up, paid once now
     ev = event(c, r["event_id"])
     assert ev["tx_sig"] == sig and json.loads(ev["payload_json"])["msgHex"] == r["msg_hex"]
-    rec = c.get(f"/api/tap/{tap_id}").json()["record"]
+    rec = c.get(f"/api/tap/{tap_id}").json()["copy"]
     assert rec["state"] == "recorded" and rec["txSig"] == sig and rec["reason"] is None
 
 
@@ -956,7 +973,7 @@ def test_a_later_attempt_refused_because_the_first_landed_records_the_first(rela
         paid = FEE - 3
     r = rows(c)[0]
     assert (r["status"], r["reason"], r["sig"], r["lamports"]) == ("recorded", None, sig, paid) and budget(c, now) == paid
-    assert event(c, r["event_id"])["tx_sig"] == sig and c.get(f"/api/tap/{tap_id}").json()["record"]["txSig"] == sig
+    assert event(c, r["event_id"])["tx_sig"] == sig and c.get(f"/api/tap/{tap_id}").json()["copy"]["txSig"] == sig
 
 
 def test_a_lost_attempt_is_given_up_on_the_primarys_word_and_sent_again_once(relay_client):
@@ -1014,7 +1031,7 @@ def test_a_lost_earlier_attempt_still_ends_counter_used(relay_client):
     r = rows(c)[0]
     assert out["sent"] == {"counter_used": 1} and c.fake.calls.count("get_signature_statuses") == reads + 1
     assert (r["status"], r["reason"], r["sig"], r["lamports"]) == ("failed", "counter_used", None, 0) and budget(c, now) == 0
-    assert len(c.fake.sent) == 1 and c.get(f"/api/tap/{tap_id}").json()["record"]["reason"] == "counter_used"
+    assert len(c.fake.sent) == 1 and c.get(f"/api/tap/{tap_id}").json()["copy"]["reason"] == "counter_used"
 
 
 @pytest.mark.parametrize("landed", [True, False])
@@ -1102,7 +1119,7 @@ def test_the_fallback_is_asked_before_an_attempt_is_given_up_whoever_settles_the
     r = rows(c)[0]
     assert fallback.status_reads >= 1 and len(primary.sent) == 1
     assert (r["status"], r["reason"], r["sig"], r["lamports"]) == ("recorded", None, landed, FEE - 3)
-    assert event(c, r["event_id"])["tx_sig"] == landed and c.get(f"/api/tap/{tap_id}").json()["record"]["txSig"] == landed
+    assert event(c, r["event_id"])["tx_sig"] == landed and c.get(f"/api/tap/{tap_id}").json()["copy"]["txSig"] == landed
 
 
 def test_the_reconcile_loop_settles_relay_rows_through_the_relay_client(settings, monkeypatch):
@@ -1139,7 +1156,7 @@ def test_daily_budget_cap(relay_client):
     (row,) = rows(c)
     run(c, row["due_at"])
     assert c.fake.sent == [] and (rows(c)[0]["status"], rows(c)[0]["reason"]) == ("over_cap", "budget")
-    rec = c.get(f"/api/tap/{tap_id}").json()["record"]
+    rec = c.get(f"/api/tap/{tap_id}").json()["copy"]
     assert rec["state"] == "over_cap" and rec["reason"] == "budget"
     with c.db.connect() as conn:                                        # spent up: health says not ok
         conn.execute("INSERT INTO relay_budget(day, lamports) VALUES(?, ?)", (relayer._day(time.time()), FEE))
@@ -1171,7 +1188,7 @@ def test_deadline_expires_queued_rows(relay_client):
     out = run(c, row["deadline_at"] + 1)
     assert out["expired"] == 1 and c.fake.sent == []
     assert (rows(c)[0]["status"], rows(c)[0]["reason"]) == ("failed", "expired")
-    assert c.get(f"/api/tap/{tap_id}").json()["record"]["reason"] == "expired"
+    assert c.get(f"/api/tap/{tap_id}").json()["copy"]["reason"] == "expired"
 
 
 def test_the_deadline_is_checked_at_the_claim_not_at_the_cycle_start(relay_client):
@@ -1193,7 +1210,7 @@ def test_the_deadline_is_checked_at_the_claim_not_at_the_cycle_start(relay_clien
     assert out["sent"] == {"expired": 1} and "send_transaction" not in c.fake.calls and c.fake.sent == []
     r = rows(c)[0]
     assert (r["status"], r["reason"], r["sig"], r["lamports"]) == ("failed", "expired", None, 0) and budget(c, start) == 0
-    assert c.get(f"/api/tap/{tap_id}").json()["record"]["reason"] == "expired"
+    assert c.get(f"/api/tap/{tap_id}").json()["copy"]["reason"] == "expired"
 
 
 def test_a_due_check_does_not_override_the_backoff_of_the_row_before_it(relay_client):
@@ -1201,7 +1218,7 @@ def test_a_due_check_does_not_override_the_backoff_of_the_row_before_it(relay_cl
     uid = attach(c)
     t_tap(c, uid)                                                       # counter 1: TAP, due in 185 s
     tap = c.post("/api/dev/tap", json={"uid": uid}).json()
-    assert c.post("/api/verify", json=body(c, tap=tap)).json()["record"]["state"] == "pending"   # counter 2: CHECK, due now
+    assert c.post("/api/verify", json=body(c, tap=tap)).json()["copy"]["state"] == "pending"   # counter 2: CHECK, due now
     tap_row, check_row = rows(c)
     now0 = check_row["due_at"]
     c.fake.fail["get_multiple_accounts"] = [RpcError("getMultipleAccounts: HTTP 503")] * 20
@@ -1246,7 +1263,7 @@ def test_counters_of_a_seal_land_in_order(relay_client):
     uid = attach(c)
     t_tap(c, uid)                                                       # counter 1: TAP, due in 185 s
     tap = c.post("/api/dev/tap", json={"uid": uid}).json()
-    assert c.post("/api/verify", json=body(c, tap=tap)).json()["record"]["state"] == "pending"   # counter 2: CHECK, due now
+    assert c.post("/api/verify", json=body(c, tap=tap)).json()["copy"]["state"] == "pending"   # counter 2: CHECK, due now
     tap_row, check_row = rows(c)
     assert (tap_row["counter"], check_row["counter"]) == (1, 2) and check_row["due_at"] < tap_row["due_at"]
     run(c, check_row["due_at"])
@@ -1271,11 +1288,16 @@ def test_check_replaces_the_queued_tap_of_the_adopted_tap(relay_client):
     assert (tap_row["status"], tap_row["purpose"]) == ("replaced", Purpose.TAP)
     assert (check_row["status"], check_row["purpose"], check_row["ref"]) == ("queued", Purpose.CHECK, tap_row["ref"])
     assert check_row["due_at"] == check_row["created_at"] and check_row["event_id"] == v["eventId"]
-    assert c.get(f"/api/tap/{tap_id}").json()["record"]["purpose"] == "CHECK"
+    shown = c.get(f"/api/tap/{tap_id}").json()
+    # the CHECK is saved at once and takes the tap's place; its copy is still on the way
+    assert v["record"] == shown["record"] == saved(v["eventId"], "CHECK")
+    assert (shown["copy"]["purpose"], shown["copy"]["state"]) == ("CHECK", "pending")
+    assert tap_row["event_id"] not in [e["id"] for e in c.get(f"/api/passport/{SERIAL}").json()["events"]]
     run(c, check_row["due_at"])
     run(c, check_row["due_at"] + 1)
     ev = event(c, v["eventId"])
     assert ev["status"] == "confirmed" and ev["tx_sig"] == rows(c)[1]["sig"]
+    assert c.get(f"/api/tap/{tap_id}").json()["record"] == saved(v["eventId"], "CHECK")
     after = c.get(f"/api/passport/{SERIAL}").json()
     # a visitor CHECK that read heat + humidity TRIGGERED and fill 30: evidence only, the passport stays as it was
     assert (after["grade"], after["void"], after["latest"]) == (before["grade"], before["void"], before["latest"])
@@ -1290,15 +1312,17 @@ def test_check_over_cap_keeps_the_tap(relay_client):
     c = relay_client
     uid = attach(c)
     tap = c.post("/api/dev/tap", json={"uid": uid}).json()
-    assert c.post("/api/verify", json=body(c, tap=tap)).json()["record"]["state"] == "pending"   # the seal's one CHECK
+    assert c.post("/api/verify", json=body(c, tap=tap)).json()["copy"]["state"] == "pending"   # the seal's one CHECK
     tap_id, token = t_tap(c, uid)
     v = c.post("/api/verify", json=body(c, tap_id=tap_id, token=token)).json()
-    assert v["verdict"] == "VALID" and v["record"]["state"] == "over_cap" and v["record"]["reason"] == "seal_daily"
+    assert v["verdict"] == "VALID" and v["copy"]["state"] == "over_cap" and v["copy"]["reason"] == "seal_daily"
     first_check, tap_row, check_row = rows(c)
     assert tap_row["status"] == "queued" and check_row["status"] == "over_cap" and tap_row["ref"] == check_row["ref"]
     ev = event(c, v["eventId"])
     assert ev["status"] == "confirmed" and ev["tx_sig"] is None        # kept off chain, never failed
-    assert c.get(f"/api/tap/{tap_id}").json()["record"]["purpose"] == "TAP"   # the tap's live row is its TAP
+    shown = c.get(f"/api/tap/{tap_id}").json()
+    assert shown["copy"]["purpose"] == "TAP"                           # the tap's live row is its TAP
+    assert v["record"] == shown["record"] == saved(v["eventId"], "CHECK")   # two entries of this tap: the newer one counts
     ids = [e["id"] for e in c.get(f"/api/passport/{SERIAL}").json()["events"]]
     assert tap_row["event_id"] in ids                                  # the TAP was not replaced: its sighting stays
     # the TAP then never makes it (here: its deadline passes): the CHECK is the one entry of that tap
@@ -1318,7 +1342,8 @@ def test_adoption_after_the_tap_was_sent_is_a_replay(relay_client):
     assert rows(c)[0]["status"] == "sending"
     b = body(c, tap_id=tap_id, token=token)
     v = c.post("/api/verify", json=b).json()
-    assert v["verdict"] == "REPLAY" and v["serverSig"] is None and v["record"] is None and v["grade"] == Grade.VOID
+    assert v["verdict"] == "REPLAY" and v["serverSig"] is None and v["grade"] == Grade.VOID
+    assert v["record"] is None and v["copy"] is None
     with c.db.connect() as conn:                                       # nothing consumed: nonce, adoption
         assert conn.execute("SELECT used_at FROM nonces WHERE nonce_hex=?", (b["nonce"][2:],)).fetchone()[0] is None
         assert conn.execute("SELECT adopted_at FROM taps WHERE id=?", (tap_id,)).fetchone()[0] is None
@@ -1336,7 +1361,7 @@ def test_a_relay_check_adopting_a_tap_shows_it_once_with_the_relay_off(client):
     (tap_row,) = rows(client)
     assert (tap_row["status"], tap_row["reason"]) == ("failed", "relay_off")
     v = client.post("/api/verify", json=body(client, tap_id=tap_id, token=token)).json()
-    assert v["verdict"] == "VALID" and v["record"]["state"] == "failed"
+    assert v["verdict"] == "VALID" and v["copy"]["state"] == "failed" and v["record"] == saved(v["eventId"], "CHECK")
     after = client.get(f"/api/passport/{SERIAL}").json()
     uh = "0x" + proof.uid_hash(bytes.fromhex(uid)).hex()
     same_tap = [e for e in after["events"] if e["type"] == 2 and e["sealUidHash"] == uh and e["payload"].get("counter") == v["counter"]]
@@ -1350,7 +1375,8 @@ def test_wallet_adoption_replaces_the_tap(relay_client):
     tap_id, token = t_tap(c, uid)
     v = c.post("/api/verify", json=body(c, tap_id=tap_id, token=token, anchor=None)).json()
     assert v["verdict"] == "VALID" and len(bytes.fromhex(v["msgHex"])) == 152 and v["anchor"] == "wallet"
-    assert v["purpose"] is None and v["actorKind"] is None and v["record"] is None and v["cluster"] == "LOCALNET"
+    assert v["purpose"] is None and v["actorKind"] is None and v["cluster"] == "LOCALNET"
+    assert v["record"] is None and v["copy"] is None                    # pending until the wallet's transaction
     (row,) = rows(c)
     assert row["status"] == "replaced"
     run(c, row["due_at"])
@@ -1405,13 +1431,14 @@ def test_adopting_a_requeued_tap_answers_like_a_sent_one_and_keeps_the_tap(relay
         b = body(c, tap_id=tap_id, token=token, anchor=anchor)
         v = c.post("/api/verify", json=b).json()
         assert _answer(v) == _answer(told[anchor])                     # exactly the answer for a sent TAP
-        assert v["verdict"] == "REPLAY" and v["serverSig"] is None and v["eventId"] is None and v["record"] is None
+        assert v["verdict"] == "REPLAY" and v["serverSig"] is None and v["eventId"] is None
+        assert v["record"] is None and v["copy"] is None
         with c.db.connect() as conn:                                   # nothing consumed: nonce, adoption
             assert conn.execute("SELECT used_at FROM nonces WHERE nonce_hex=?", (b["nonce"][2:],)).fetchone()[0] is None
             assert conn.execute("SELECT adopted_at FROM taps WHERE id=?", (tap_id,)).fetchone()[0] is None
             assert relayer.replace_tap(conn, tap_row, int(time.time())) is False     # never replaced, whoever asks
         assert rows(c) == [tap_row] and _counts(c) == before           # the TAP row as it was; no CHECK row, no event
-    assert c.get(f"/api/tap/{tap_id}").json()["record"]["purpose"] == "TAP"
+    assert c.get(f"/api/tap/{tap_id}").json()["copy"]["purpose"] == "TAP"
     out = REAL_RELAY_ONCE(c.db, c.settings, rpc, c.state, now=now + 2)
     if landed:                                                         # the counter is used on chain: by its own attempt
         assert out["sent"] == {"recorded": 1} and len(c.fake.sent) == 1
@@ -1425,7 +1452,7 @@ def test_adopting_a_requeued_tap_answers_like_a_sent_one_and_keeps_the_tap(relay
     assert (r["id"], r["purpose"], r["status"], r["reason"], r["sig"]) == (tap_row["id"], Purpose.TAP, "recorded", None, final)
     assert r["lamports"] == FEE - 3 and budget(c, now) == FEE - 3 and (final == first) == landed
     assert event(c, r["event_id"])["tx_sig"] == final
-    rec = c.get(f"/api/tap/{tap_id}").json()["record"]
+    rec = c.get(f"/api/tap/{tap_id}").json()["copy"]
     assert (rec["state"], rec["purpose"], rec["txSig"]) == ("recorded", "TAP", final)
 
 
@@ -1441,7 +1468,7 @@ def test_a_requeued_tap_is_a_replay_on_every_adoption_path(relay_client, path):
         tap = c.post("/api/dev/tap", json={"uid": uid}).json()
         check = c.post("/api/verify", json=body(c, tap=tap)).json()    # the seal's one CHECK (counter 1), recorded
         for dt in (0, 1):
-            REAL_RELAY_ONCE(c.db, c.settings, rpc, c.state, now=check["record"]["dueAt"] + dt)
+            REAL_RELAY_ONCE(c.db, c.settings, rpc, c.state, now=check["copy"]["dueAt"] + dt)
         assert [(r["purpose"], r["status"]) for r in rows(c)] == [(Purpose.CHECK, "recorded")]
     tap_id, token = t_tap(c, uid)
     tap_row = rows(c)[-1]
@@ -1453,11 +1480,11 @@ def test_a_requeued_tap_is_a_replay_on_every_adoption_path(relay_client, path):
     before = rows(c)
     assert (before[-1]["purpose"], before[-1]["status"]) == (Purpose.TAP, "queued") and relayer.was_sent(before[-1])
     v = c.post("/api/verify", json=body(c, tap_id=tap_id, token=token)).json()
-    assert v["verdict"] == "REPLAY" and v["record"] is None and rows(c) == before
+    assert v["verdict"] == "REPLAY" and v["record"] is None and v["copy"] is None and rows(c) == before
     assert REAL_RELAY_ONCE(c.db, c.settings, rpc, c.state, now=tap_row["due_at"] + 2)["sent"] == {"recorded": 1}
     r = rows(c)[-1]
     assert (r["id"], r["status"], r["sig"]) == (tap_row["id"], "recorded", sig) and len(rows(c)) == len(before)
-    assert c.get(f"/api/tap/{tap_id}").json()["record"]["txSig"] == sig
+    assert c.get(f"/api/tap/{tap_id}").json()["copy"]["txSig"] == sig
 
 
 @pytest.mark.parametrize("tried", [None, "rpc_error", "refused_by_the_node"])
@@ -1482,12 +1509,12 @@ def test_a_queued_tap_that_was_never_sent_is_still_replaced_by_an_adopting_check
     sighting = tap_row["event_id"]
     assert sighting in [e["id"] for e in c.get(f"/api/passport/{SERIAL}").json()["events"]]
     v = c.post("/api/verify", json=body(c, tap_id=tap_id, token=token)).json()
-    assert v["verdict"] == "VALID" and v["counter"] == 1 and v["record"]["state"] == "pending"
+    assert v["verdict"] == "VALID" and v["counter"] == 1 and v["copy"]["state"] == "pending"
     tap_row, check_row = rows(c)
     assert (tap_row["status"], tap_row["purpose"]) == ("replaced", Purpose.TAP)
     assert (check_row["status"], check_row["purpose"], check_row["ref"]) == ("queued", Purpose.CHECK, tap_row["ref"])
     assert check_row["due_at"] == check_row["created_at"] and check_row["event_id"] == v["eventId"]
-    assert c.get(f"/api/tap/{tap_id}").json()["record"]["purpose"] == "CHECK"
+    assert c.get(f"/api/tap/{tap_id}").json()["copy"]["purpose"] == "CHECK"
     run(c, check_row["due_at"])
     run(c, check_row["due_at"] + 1)
     tap_row, check_row = rows(c)
@@ -1511,8 +1538,9 @@ def test_relay_answer_and_bundle(relay_client):
                                                       location={"country": "de", "city": "Wickede"}, attester=attester))).json()
     assert v["verdict"] == "VALID" and v["anchor"] == "relay" and v["purpose"] == "CHECK" and v["actorKind"] == "NONE"
     assert v["cluster"] == "LOCALNET" and v["resumeToken"]
-    rec = v["record"]
+    rec = v["copy"]
     assert rec["state"] == "pending" and rec["purpose"] == "CHECK" and rec["eventId"] == v["eventId"] and rec["dueAt"]
+    assert v["record"] == saved(v["eventId"], "CHECK")                  # saved, although its copy is still on the way
     msg = bytes.fromhex(v["msgHex"])
     assert len(msg) == 256 and msg[:7] == b"FVSCAN2"
     assert proof.verify(bytes.fromhex(v["serverPubkey"]), msg, bytes.fromhex(v["serverSig"][2:]))
@@ -1533,7 +1561,7 @@ def test_relay_answer_and_bundle(relay_client):
     # while not recorded, nobody else sees the signed FVSCAN2
     shown = [e for e in c.get(f"/api/passport/{SERIAL}").json()["events"] if e["id"] == v["eventId"]][0]
     assert "msgHex" not in shown["payload"] and shown["payload"]["server"]["sig"] is None
-    assert shown["payload"]["bundleV2"]["session"]["nonce"] is None and shown["status"] == "pending"
+    assert shown["payload"]["bundleV2"]["session"]["nonce"] is None and shown["status"] == "confirmed" and shown["txSig"] is None
 
     def private_detail_hidden(shown):
         text = json.dumps(shown)
@@ -1546,16 +1574,18 @@ def test_relay_answer_and_bundle(relay_client):
     # the resume link is for wallet scans only; the record endpoint reads the state with the same token
     assert c.get(f"/api/verify/{v['eventId']}?token={v['resumeToken']}").status_code == 404
     r = c.get(f"/api/verify/{v['eventId']}/record?token={v['resumeToken']}")
-    assert r.status_code == 200 and r.json() == {"eventId": v["eventId"], "record": rec}
+    assert r.status_code == 200 and r.json() == {"eventId": v["eventId"], "record": v["record"], "copy": rec}
     for bad in (f"/api/verify/{v['eventId']}/record?token=wrong", f"/api/verify/{v['eventId']}/record",
                 f"/api/verify/999999/record?token={v['resumeToken']}"):
         assert c.get(bad).json()["detail"] == "record_not_found"
     # a relay scan is never confirmed with a wallet tx
     assert c.post("/api/events", json={"eventId": v["eventId"], "txSig": "1" * 88}).status_code == 422
-    # recorded → the record says so, with the transaction
+    # recorded → the copy says so, with the transaction; the check's own record is what it was
     run(c, rec["dueAt"])
     run(c, rec["dueAt"] + 1)
-    got = c.get(f"/api/verify/{v['eventId']}/record?token={v['resumeToken']}").json()["record"]
+    answer = c.get(f"/api/verify/{v['eventId']}/record?token={v['resumeToken']}").json()
+    assert answer["record"] == saved(v["eventId"], "CHECK")
+    got = answer["copy"]
     assert got["state"] == "recorded" and got["txSig"] == rows(c)[0]["sig"] and got["dueAt"] is None and got["reason"] is None
     shown = [e for e in c.get(f"/api/passport/{SERIAL}").json()["events"] if e["id"] == v["eventId"]][0]
     assert shown["status"] == "confirmed" and shown["payload"]["msgHex"] == v["msgHex"]       # public once recorded
@@ -1585,7 +1615,7 @@ def test_requests_refused_before_the_tap_is_used(relay_client):
     assert c.post("/api/preview", json={"uid": tap["uid"], "ctr": tap["ctrHex"], "cmac": tap["cmac"]}).json()["verdict"] == "VALID"
     assert rows(c) == []
     v = c.post("/api/verify", json=body(c, tap=tap, purpose="CHECK")).json()
-    assert v["verdict"] == "VALID" and v["record"]["state"] == "pending"
+    assert v["verdict"] == "VALID" and v["copy"]["state"] == "pending"
 
 
 def test_wallet_anchor_is_refused_for_a_pass_held_in_an_account(relay_client):
@@ -1618,9 +1648,10 @@ def test_check_on_a_void_passport_stays_off_chain(relay_client):
         conn.execute("UPDATE passports SET void=1, grade=4 WHERE serial=?", (SERIAL,))
     tap = c.post("/api/dev/tap", json={"uid": uid}).json()
     v = c.post("/api/verify", json=body(c, tap=tap)).json()
-    assert v["verdict"] == "VALID" and v["record"] is None and rows(c) == []
+    assert v["verdict"] == "VALID" and v["copy"] is None and rows(c) == []
     assert event(c, v["eventId"])["status"] == "confirmed"
-    assert c.get(f"/api/verify/{v['eventId']}/record?token={v['resumeToken']}").json() == {"eventId": v["eventId"], "record": None}
+    assert c.get(f"/api/verify/{v['eventId']}/record?token={v['resumeToken']}").json() == {
+        "eventId": v["eventId"], "record": saved(v["eventId"], "CHECK"), "copy": None}
 
 
 def test_scan_by_labels():
@@ -1696,7 +1727,7 @@ def test_reconcile_skips_relay_scans_and_confirms_sent_rows(relay_client):
     v = c.post("/api/verify", json=body(c, tap=tap)).json()
     ev = event(c, v["eventId"])
     reconcile_once(c.db, c.settings, c.fake, ts=ev["ts"] + 100)        # v1 would time it out: relay scans are not checked
-    assert event(c, v["eventId"])["status"] == "pending" and rows(c)[0]["status"] == "queued"
+    assert event(c, v["eventId"])["status"] == "confirmed" and rows(c)[0]["status"] == "queued"
     run(c, ev["ts"] + 101)                                             # sent; landed
     assert rows(c)[0]["status"] == "sending"
     summary = reconcile_once(c.db, c.settings, c.fake, ts=ev["ts"] + 102)
@@ -1706,6 +1737,30 @@ def test_reconcile_skips_relay_scans_and_confirms_sent_rows(relay_client):
     after = c.get(f"/api/passport/{SERIAL}").json()
     assert (after["grade"], after["void"], after["latest"]) == (before["grade"], before["void"], before["latest"])
     assert after["stats"]["onChainScanCount"] == before["stats"]["onChainScanCount"] + 1
+
+
+@pytest.mark.parametrize("lands", [True, False])
+def test_a_check_an_older_build_left_pending_is_saved_when_its_copy_ends(relay_client, lands):
+    """Until December 2026 a CHECK waited for its copy: such an entry is confirmed by it, whether it lands or not."""
+    c = relay_client
+    uid = attach(c)
+    v = c.post("/api/verify", json=body(c, tap=c.post("/api/dev/tap", json={"uid": uid}).json())).json()
+    with c.app.state.db.connect() as conn:                             # as that build stored it
+        payload = {k: x for k, x in json.loads(event(c, v["eventId"])["payload_json"]).items() if k not in ("confirmed", "tier", "role")}
+        conn.execute("UPDATE events SET status='pending', payload_json=? WHERE id=?", (json.dumps(payload), v["eventId"]))
+    link = f"/api/verify/{v['eventId']}/record?token={v['resumeToken']}"
+    assert c.get(link).json()["record"] is None
+    row = rows(c)[0]
+    if lands:
+        run(c, row["due_at"])
+        run(c, row["due_at"] + 1)
+    else:
+        run(c, row["deadline_at"] + 1)
+    ev, row = event(c, v["eventId"]), rows(c)[0]
+    assert row["status"] == ("recorded" if lands else "failed")
+    assert (ev["status"], ev["tx_sig"]) == ("confirmed", row["sig"] if lands else None)
+    assert json.loads(ev["payload_json"])["confirmed"]["source"] == "fvscan2"
+    assert c.get(link).json()["record"] == saved(v["eventId"], "CHECK")
 
 
 def test_reconcile_expires_relay_rows_with_the_relay_off(client):
@@ -1729,8 +1784,8 @@ def test_arweave_queue_skips_relay_scans(relay_client):
     uid = attach(c)
     tap = c.post("/api/dev/tap", json={"uid": uid}).json()
     v = c.post("/api/verify", json=with_photo(c, body(c, tap=tap, tier=2, mediaHash=MEDIA))).json()
-    run(c, v["record"]["dueAt"])
-    run(c, v["record"]["dueAt"] + 1)
+    run(c, v["copy"]["dueAt"])
+    run(c, v["copy"]["dueAt"] + 1)
     assert event(c, v["eventId"])["status"] == "confirmed"
     with c.db.connect() as conn:
         assert v["eventId"] not in [e["id"] for e in arweave_queue(conn, int(time.time()) + 10, 100)]
@@ -1753,8 +1808,8 @@ def test_a_relay_scans_photos_never_reach_arweave_through_a_scan_that_names_thei
     tap = c.post("/api/dev/tap", json={"uid": uid}).json()
     v = c.post("/api/verify", json=body(c, tap=tap, tier=2, mediaHash=h, nonce=n)).json()
     assert v["verdict"] == "VALID" and v["anchor"] == "relay"
-    run(c, v["record"]["dueAt"])
-    run(c, v["record"]["dueAt"] + 1)
+    run(c, v["copy"]["dueAt"])
+    run(c, v["copy"]["dueAt"] + 1)
     assert event(c, v["eventId"])["status"] == "confirmed" and event(c, v["eventId"])["tx_sig"]
     shown = [e for e in c.get(f"/api/passport/{SERIAL}").json()["events"] if e["id"] == v["eventId"]][0]
     assert shown["payload"]["media"][0]["sha256"] == h                     # the hash is public

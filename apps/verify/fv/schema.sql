@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS passports (
   issuer_label  TEXT,
   grade         INTEGER NOT NULL DEFAULT 0,
   void          INTEGER NOT NULL DEFAULT 0,
-  created_at    INTEGER NOT NULL
+  created_at    INTEGER NOT NULL,
+  chain_copy    INTEGER NOT NULL DEFAULT 0   -- 1: scans of this pass are also copied to Solana (fv.relayer), 0: they are not
 );
 
 CREATE TABLE IF NOT EXISTS seals (
@@ -142,10 +143,11 @@ CREATE TABLE IF NOT EXISTS chain_state (
   updated_at    INTEGER NOT NULL
 );
 
--- Public-record relay (docs/public-record.md §9.3): one row per FVSCAN2 the relayer may send. The message is built and
--- signed once, when the row is created (D13). The partial unique index is the idempotency guarantee: at most one live
--- row per (seal, counter). `lamports`: while `sending` the fee estimate charged to relay_budget, once terminal the fee
--- actually paid (meta.fee). Added by CREATE TABLE IF NOT EXISTS, so an older database gains the tables on start.
+-- Public-record relay (docs/public-record.md §9.3): one row per FVSCAN2 the relayer may send, only for scans of passes
+-- with a copy (passports.chain_copy). The message is built and signed once, when the row is created (D13). The partial
+-- unique index is the idempotency guarantee: at most one live row per (seal, counter). `lamports`: while `sending` the
+-- fee estimate charged to relay_budget, once terminal the fee actually paid (meta.fee). Added by CREATE TABLE IF NOT
+-- EXISTS, so an older database gains the tables on start.
 CREATE TABLE IF NOT EXISTS relay_tx (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   kind          TEXT NOT NULL DEFAULT 'scan',     -- 'scan' (P1); later 'holding', 'claim'

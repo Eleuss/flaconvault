@@ -1,29 +1,35 @@
 """GET /t — real tag landing (SUN URL). GET /api/tap/<id> — stored tap for the web /t page.
 
-A VALID /t tap of a registered, live seal is also queued for the public record (fv.relayer): a TAP (tier-0 sighting,
-visitor) due once the adopt window has passed, unless a scan session adopts the tap first (its CHECK then takes the
-counter). Tap views carry `record`, the public-record state of the tap.
+A VALID /t tap of a registered, live seal is saved in our own database at once, as an entry of the pass (a tier-0
+sighting). Tap views carry `record`, that entry (or the condition check that took its place, fv.record), and `copy`,
+its copy on Solana. Only a pass with a copy has one (fv.relayer): there the tap is also queued as a TAP, due once the
+adopt window has passed, unless a scan session adopts the tap first (its CHECK then takes the counter).
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import threading
 import time
+from contextlib import closing
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from fv import proof, relayer
+from fv import proof, record, relayer
 from fv.config import Settings
-from fv.db import get_seal_by_uid, get_tap, insert_event, insert_tap_random_id, now, purge_invalid_taps, transaction
-from fv.deps import get_conn, get_settings
+from fv.db import (Database, get_seal_by_uid, get_tap, insert_event, insert_tap_random_id, now, purge_invalid_taps,
+                   transaction)
+from fv.deps import get_conn, get_db, get_settings
 from fv.enums import ActorKind, EventType, INVALID, Indicator, NO_RESPONSE, Purpose, Tamper, Tier, VALID
 from fv.ratelimit import rate_limit
 from fv.service import authenticate_tap, check_tap, new_adopt_token
 from fv.strings import tap_message
 from fv.views import tap_view
 
+log = logging.getLogger("fv.tag")
 router = APIRouter()
 
 MAX_ID = 2**63 - 1
@@ -41,15 +47,19 @@ def _wants_json(request: Request) -> bool:
     return "application/json" in accept and "text/html" not in accept.split(",")[0]
 
 
-def tap_record(conn, settings: Settings, tap: dict | None) -> dict | None:
-    """The public record of a VALID tap: its live relay row (the CHECK's once it replaced the TAP), else its newest one."""
-    if not tap or tap["verdict"] != VALID or not tap["uid_hex"] or tap["ctr"] is None:
-        return None
+def record_and_copy(conn, settings: Settings, tap: dict | None) -> dict:
+    """`record` and `copy` of a tap, both null unless it is VALID: only a genuine tap of a live seal has an entry. (A
+    REPLAY carries the seal and counter of an earlier tap and must not pass that one's entry off as its own.)"""
+    nothing = {"record": None, "copy": None}
+    if not tap or tap["verdict"] != VALID or not tap["serial"] or not tap["uid_hex"] or tap["ctr"] is None:
+        return nothing
     try:
         uid_hash_hex = proof.uid_hash(bytes.fromhex(tap["uid_hex"])).hex()
     except ValueError:
-        return None
-    return relayer.record_view(relayer.row_for_tap(conn, uid_hash_hex, int(tap["ctr"])), settings)
+        return nothing
+    counter = int(tap["ctr"])
+    return {"record": record.for_tap(conn, tap["serial"], uid_hash_hex, counter),
+            "copy": relayer.copy_view(relayer.row_for_tap(conn, uid_hash_hex, counter), settings)}
 
 
 def tap_fields(ts: int) -> dict:
@@ -67,15 +77,44 @@ def _maybe_purge(conn, ts: int) -> None:
     purge_invalid_taps(conn, ts - INVALID_TAP_RETENTION_S)
 
 
-@router.get("/t", dependencies=[Depends(rate_limit)])
+def _to_web(settings: Settings, **query) -> RedirectResponse:
+    """302 to the web app's /t page with those of the `query` parameters that are set."""
+    q = urlencode({k: v for k, v in query.items() if v is not None})
+    return RedirectResponse(url=f"{settings.web_url}/t" + (f"?{q}" if q else ""), status_code=302)
+
+
+@router.get("/t")
 def tag_landing(request: Request, uid: str | None = None, ctr: str | None = None, cmac: str | None = None,
                 picc_data: str | None = None, enc: str | None = None,
-                conn=Depends(get_conn), settings: Settings = Depends(get_settings)):
+                db: Database = Depends(get_db), settings: Settings = Depends(get_settings)):
     """
     Plain mirror: ?uid&ctr&cmac — encrypted SUN (NFC Developer App / sdm-backend `/tag`, `/tagtt`): ?picc_data&cmac[&enc].
     A genuine tap of a dead seal answers NO_RESPONSE (no adoption token, no sighting). A request without a parsable
     chip UID is not stored at all (it redirects to the plain web /t page).
+
+    A phone never stays on this service: over the rate limit it goes to the web /t page with ?error=busy and the tap's
+    own parameters, after an unexpected error with ?error=failed. A caller that wants JSON gets the 429 or the 500.
     """
+    tap_params = {"uid": uid, "ctr": ctr, "cmac": cmac, "picc_data": picc_data, "enc": enc}
+    try:
+        rate_limit(request)                            # before the tap is used, so the same tap can be tried again
+    except HTTPException:
+        if _wants_json(request):
+            raise
+        return _to_web(settings, error="busy", **tap_params)
+    try:
+        with closing(db.connect()) as conn:            # opened here: a database that does not open must not strand a phone
+            return _land_tap(request, conn, settings, **tap_params)
+    except Exception:
+        log.exception("GET /t: the tap could not be handled")
+        if _wants_json(request):
+            raise
+        return _to_web(settings, error="failed")
+
+
+def _land_tap(request: Request, conn, settings: Settings, *, uid: str | None, ctr: str | None, cmac: str | None,
+              picc_data: str | None, enc: str | None):
+    """Check and store one tap, and answer it: JSON, or the redirect to the web /t page."""
     ts = now()
     token = None
     auth = authenticate_tap(settings, uid, ctr, cmac, picc_data=picc_data, enc=enc)   # crypto outside the write lock
@@ -95,32 +134,31 @@ def tag_landing(request: Request, uid: str | None = None, ctr: str | None = None
             tap = insert_tap_random_id(conn, ts=ts, source="t", uid_hex=chk.uid_hex, ctr=chk.counter, cmac=chk.cmac_hex,
                                        verdict=verdict, serial=chk.serial, message=message, adopt_hash=adopt_hash)
         if verdict == VALID and chk.seal and tap:
-            # Tier-0 sighting: off-chain only, nothing pending on chain.
+            # Tier-0 sighting: the tap is saved with this entry, nothing waits for a chain
             p = conn.execute("SELECT grade, void FROM passports WHERE serial=?", (chk.serial,)).fetchone()
             sighting = insert_event(conn, serial=chk.serial, type=EventType.SCAN, ts=ts, actor_pubkey=None, actor_label=None,
                                     tx_sig=None, status="confirmed", seal_uid_hash=chk.seal["uid_hash"],
                                     payload={"tier": 0, "verdict": VALID, "counter": chk.counter, "tapId": tap["id"]},
                                     grade_after=(4 if p and p["void"] else (p["grade"] if p else None)), country=None, city=None)
-            # public record: the TAP is sent once nobody can adopt this tap any more (a CHECK of an adopting session
-            # replaces it); signed now, with ts = this tap (D13)
+            # a pass with a copy (no other gets a row): the TAP is sent once nobody can adopt this tap any more (a CHECK
+            # of an adopting session replaces it); signed now, with ts = this tap (D13)
             relayer.queue_scan(conn, settings, event=sighting, seal=chk.seal, counter=chk.counter, purpose=Purpose.TAP,
                                actor_kind=ActorKind.NONE, ts=ts, due_at=ts + relayer.TAP_DUE_DELAY_S,
                                bundle_fields=tap_fields(ts), now=ts)
-        record = tap_record(conn, settings, tap)
+        saved = record_and_copy(conn, settings, tap)
         _maybe_purge(conn, ts)
     if _wants_json(request):
         if tap is None:
             return JSONResponse({"tapId": None, "ts": ts, "verdict": INVALID, "counter": None, "uid": None, "serial": None,
                                  "serialHash": None, "uidHash": None, "sealKind": None, "sealDead": None, "message": message,
-                                 "record": None})
-        out = {**tap_view(tap, chk.seal), "record": record}
+                                 **saved})
+        out = {**tap_view(tap, chk.seal), **saved}
         if token:
             out["tapToken"] = token
         return JSONResponse(out)
     if tap is None:
-        return RedirectResponse(url=f"{settings.web_url}/t", status_code=302)
-    url = f"{settings.web_url}/t?tap={tap['id']}" + (f"&k={token}" if token else "")
-    return RedirectResponse(url=url, status_code=302)
+        return _to_web(settings)
+    return _to_web(settings, tap=tap["id"], k=token)
 
 
 @router.get("/api/tap/{tap_id}")
@@ -129,4 +167,4 @@ def get_tap_row(tap_id: int = Path(ge=1, le=MAX_ID), conn=Depends(get_conn), set
     if not tap:
         raise HTTPException(404, "tap not found")
     seal = get_seal_by_uid(conn, tap["uid_hex"]) if tap["uid_hex"] else None
-    return {**tap_view(tap, seal), "record": tap_record(conn, settings, tap)}
+    return {**tap_view(tap, seal), **record_and_copy(conn, settings, tap)}

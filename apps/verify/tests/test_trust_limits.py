@@ -48,7 +48,10 @@ def test_posts_and_t_are_rate_limited_per_ip(settings, monkeypatch):
         assert [c.post("/api/session", json={}).status_code for _ in range(4)] == [200, 200, 200, 429]
         r = c.post("/api/preview", json={"cmac": "00" * 8})
         assert r.status_code == 429 and r.json()["detail"] == "rate_limited" and int(r.headers["retry-after"]) >= 1
-        assert c.get("/t?uid=04A1B2C3D4E5F6&ctr=000001&cmac=00").status_code == 429
+        r = c.get("/t?uid=04A1B2C3D4E5F6&ctr=000001&cmac=00&format=json")
+        assert r.status_code == 429 and r.json()["detail"] == "rate_limited" and int(r.headers["retry-after"]) >= 1
+        r = c.get("/t?uid=04A1B2C3D4E5F6&ctr=000001&cmac=00", follow_redirects=False)      # a phone goes back to the web app
+        assert r.status_code == 302 and r.headers["location"].startswith("http://web.test/t?error=busy&")
         for path in ("/api/verify", "/api/events", "/api/media", "/api/reconcile"):
             assert c.post(path, json={}).status_code == 429, path
         assert c.get("/api/passports").status_code == 200           # reads are not limited

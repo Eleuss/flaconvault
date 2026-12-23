@@ -13,7 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from fv import arweave, media_store, proof, relayer, tickets, txverify
+from fv import arweave, media_store, proof, record, relayer, tickets, txverify
 from fv.chain import RpcError, pda_holding, pda_passport, pda_scan, pda_seal
 from fv.config import Settings
 from fv.db import (ORDER_DISPUTE, ORDER_RELEASED, consume_nonce, event_actors, find_event, get_attester, get_event, get_media,
@@ -207,7 +207,8 @@ def _signed_response(conn, settings: Settings, ev: dict) -> dict:
         # public record (§9.9): the wallet path carries the keys with null values
         "anchor": "relay" if relay else "wallet", "purpose": p.get("purpose") if relay else None,
         "actorKind": p.get("actorKind") if relay else None, "cluster": relayer.cluster_name(settings),
-        "record": relayer.record_view(relayer.row_for_event(conn, ev["id"]), settings) if relay else None,
+        "record": record.for_event(ev),
+        "copy": relayer.copy_view(relayer.row_for_event(conn, ev["id"]), settings) if relay else None,
     }
 
 
@@ -217,7 +218,8 @@ def _needs_partner(tier: int, role: int) -> bool:
 
 
 def _is_relay(ev: dict | None) -> bool:
-    """A public-record scan (POST /api/verify with anchor "relay"): FVSCAN2, sent by the relayer, no resume link."""
+    """A scan without a wallet (POST /api/verify, anchor "relay"): FVSCAN2, no resume link; on a pass with a copy the
+    relayer sends it."""
     return bool(ev) and json.loads(ev.get("payload_json") or "{}").get("anchor") == "relay"
 
 
@@ -259,11 +261,13 @@ def verify(body: VerifyBody, request: Request, conn=Depends(get_conn), settings:
         hash is public, and naming one would otherwise let a scan get another scan's photos archived with it (D14);
       * the media upload staged under `nonce` with this mediaHash is kept, everything else staged under it is deleted.
     Public record (docs/public-record.md §9.4, §9.9): `anchor` "wallet" (the default, D1) is the v1 path above, byte for
-    byte plus the keys anchor/purpose/actorKind/cluster/record; "relay" signs an FVSCAN2 (visitor CHECK, actor NONE) and
-    queues it for the relayer — no wallet, no attester (kept in SQLite only); `resumeToken` then reads
-    GET /api/verify/{eventId}/record. A relay CHECK that adopts a /t tap replaces that tap's queued TAP as long as that
-    TAP was never sent; a tap whose TAP counts as sent (relayer.was_sent: sending, recorded, or queued again after an
-    attempt that was given up) answers REPLAY, nothing is consumed and the TAP row stays.
+    byte plus the keys anchor/purpose/actorKind/cluster/record/copy; "relay" signs an FVSCAN2 (visitor CHECK, actor
+    NONE) — no wallet, no attester (kept in SQLite only); `resumeToken` then reads GET /api/verify/{eventId}/record.
+    The check is confirmed at once (`record`, fv.record) and takes the place of the /t sighting whose tap it adopted.
+    On a pass with a copy (relayer.relayable) it is queued for the relayer as well (`copy`), which changes nothing about
+    its record. There, a CHECK that adopts a /t tap replaces that tap's queued TAP as long as that TAP was never sent; a
+    tap whose TAP counts as sent (relayer.was_sent: sending, recorded, or queued again after an attempt that was given
+    up) answers REPLAY, nothing is consumed and the TAP row stays.
     """
     ts = now()
     pub_hex = proof.public_key(settings.server_seed).hex()
@@ -285,7 +289,7 @@ def verify(body: VerifyBody, request: Request, conn=Depends(get_conn), settings:
     base = {"heatMask": heat_mask, "serverSig": None, "serverPubkey": pub_hex, "keyId": settings.server_key_id,
             "ts": ts, "msgHex": None, "bundle": None, "bundleHash": None, "eventId": None, "reviewRecommended": False,
             "anchor": body.anchor, "purpose": purpose if relay else None, "actorKind": "NONE" if relay else None,
-            "cluster": relayer.cluster_name(settings), "record": None}
+            "cluster": relayer.cluster_name(settings), "record": None, "copy": None}
     if body.attester and not txverify.is_pubkey(body.attester):
         raise HTTPException(422, "attester must be a base58 pubkey")
     if body.serial is not None and not valid_serial(body.serial):
@@ -418,18 +422,17 @@ def verify(body: VerifyBody, request: Request, conn=Depends(get_conn), settings:
                 p = get_passport(conn, serial)
                 # a visitor scan never changes the passport (D14): its grade_after is the passport's grade
                 # events.city stays empty: the place is only in payload_json (SQLite only, never public: views.py)
+                # confirmed right here: the check is saved in our own database, whatever becomes of its copy on Solana
                 ev = insert_event(conn, serial=serial, type=EventType.SCAN, ts=ts, actor_pubkey=None, actor_label=None,
-                                  tx_sig=None, status="pending", seal_uid_hash=seal["uid_hash"], payload=payload,
+                                  tx_sig=None, status="confirmed", seal_uid_hash=seal["uid_hash"], payload=payload,
                                   grade_after=Grade.VOID if p["void"] else p["grade"], country=loc.country, city=None)
                 if (tap_row and int(tap_row["purpose"]) == Purpose.TAP
                         and not relayer.visitor_cap_full(conn, seal["uid_hash"], Purpose.CHECK, ts)):
                     relayer.replace_tap(conn, tap_row, ts)              # the CHECK takes the counter of the adopted tap
                 row = relayer.queue_scan(conn, settings, event=ev, seal=seal, counter=chk.counter, purpose=Purpose.CHECK,
                                          actor_kind=ActorKind.NONE, ts=ts, due_at=ts, signed=signed, now=ts)
-                if row is None:                                         # nothing to send (void passport): off-chain only
-                    conn.execute("UPDATE events SET status='confirmed' WHERE id=? AND status='pending'", (ev["id"],))
-                    apply_relayed_scan(conn, get_event(conn, ev["id"]), ts,
-                                       drop_sighting=not relayer.tap_live(conn, relayer.scan_ref(seal["uid_hash"], chk.counter)))
+                apply_relayed_scan(conn, get_event(conn, ev["id"]), ts,
+                                   drop_sighting=not relayer.tap_live(conn, relayer.scan_ref(seal["uid_hash"], chk.counter)))
                 wake = bool(row and row["status"] == "queued")
             else:
                 if tap_row and tap_row["status"] == "queued":
@@ -473,14 +476,16 @@ def resume_verify(event_id: int = Path(ge=1, le=MAX_ID), token: str | None = Que
 def verify_record(event_id: int = Path(ge=1, le=MAX_ID), token: str | None = Query(default=None, max_length=64),
                   conn=Depends(get_conn), settings: Settings = Depends(get_settings)):
     """
-    The public-record state of a relay scan for the holder of its resume token, in any state: {eventId, record}
-    (record null when nothing was queued, e.g. a void passport). Anything else → 404 record_not_found.
+    What became of a relay scan, for the holder of its resume token, in any state: {eventId, record, copy}. `record` is
+    its entry in our own database once confirmed (fv.record), `copy` its copy on Solana (null on a pass without one).
+    Anything else → 404 record_not_found.
     """
     ev = get_event(conn, event_id)
     ok = token_matches(token, (ev or {}).get("resume_hash"))   # always compared (constant time), even for unknown ids
     if not ev or not ok or int(ev["type"]) != EventType.SCAN or not _is_relay(ev):
         raise HTTPException(404, "record_not_found")
-    return {"eventId": ev["id"], "record": relayer.record_view(relayer.row_for_event(conn, ev["id"]), settings)}
+    return {"eventId": ev["id"], "record": record.for_event(ev),
+            "copy": relayer.copy_view(relayer.row_for_event(conn, ev["id"]), settings)}
 
 
 # ---------- media ----------

@@ -17,7 +17,7 @@ from fv.reconcile import reconcile_once
 log = logging.getLogger("fv.chain")
 router = APIRouter()
 
-FALLBACK_SITES = [{"siteId": 1, "label": "Parfümerie X, Düsseldorf"}, {"siteId": 2, "label": "FlaconVault Vault, Wickede"}]
+FALLBACK_SITES = [{"siteId": 1, "label": "FlaconVault"}, {"siteId": 2, "label": "FlaconVault Vault, Wickede"}]
 
 REGISTRY_TTL_S = 60.0          # a chain read is reused for this long (one RPC call per minute, not per request)
 REGISTRY_STALE_S = 900.0       # while the RPC fails, the last chain read stays usable this long

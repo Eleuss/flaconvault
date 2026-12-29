@@ -2,7 +2,7 @@
 @tailwind components;
 @tailwind utilities;
 
-/* The marketplace's palette (flaconvault.com): cream ground, ink type, sage for actions. Light only. */
+/* The marketplace's palette (flaconvault.com): cream ground, ink type, bottle green for actions. Light only. */
 :root {
   --bg: #f5f2ec;
   --surface: #fbf9f5; /* cards, footer */
@@ -10,10 +10,10 @@
   --ink: #141414;
   --muted: #4a4a46;
   --line: #e2ddd3;
-  --sage: #4e6346; /* main buttons, white label */
-  --sage-hover: #475940;
-  --link: #566e4e;
-  /* Status: always with an icon and a label, never colour alone, never sage. */
+  --brand: #20432f; /* bottle green: main buttons, white label */
+  --brand-hover: #2c5a40;
+  --link: #20432f;
+  /* Status: always with an icon and a label, never colour alone, never bottle green. */
   --ok: #176b3c;
   --ok-tint: #e3f0e7;
   --warn: oklch(0.55 0.13 62);
@@ -38,7 +38,7 @@ h1, h2, h3, p, li, dt, dd, summary { text-wrap: balance; }
 .headline { font-weight: 500; letter-spacing: -0.03em; }
 .eyebrow { @apply text-sm text-muted; }
 .tabular { font-variant-numeric: tabular-nums; }
-.btn { @apply inline-flex h-11 items-center justify-center gap-2 rounded-full bg-sage px-5 text-base font-medium text-white transition-colors hover:bg-sage-hover disabled:pointer-events-none disabled:opacity-40; }
+.btn { @apply inline-flex h-11 items-center justify-center gap-2 rounded-full bg-brand px-5 text-base font-medium text-white transition-colors hover:bg-brand-hover disabled:pointer-events-none disabled:opacity-40; }
 /* The second button: a grey fill without an outline. */
 .btn-outline { @apply inline-flex h-11 items-center justify-center gap-2 rounded-full bg-second px-5 text-base font-medium text-ink transition-colors hover:bg-line disabled:pointer-events-none disabled:opacity-40; }
 .btn-sm { @apply h-9 px-4 text-sm; }
@@ -51,8 +51,8 @@ h1, h2, h3, p, li, dt, dd, summary { text-wrap: balance; }
 }
 
 /* wallet adapter button (expert pages) in the house style */
-.wallet-adapter-button-trigger { background: var(--sage) !important; color: #fff !important; border-radius: 9999px !important; height: 36px !important; font-size: 14px !important; font-family: inherit !important; padding: 0 16px !important; }
-.wallet-adapter-button-trigger:hover { background: var(--sage-hover) !important; }
+.wallet-adapter-button-trigger { background: var(--brand) !important; color: #fff !important; border-radius: 9999px !important; height: 36px !important; font-size: 14px !important; font-family: inherit !important; padding: 0 16px !important; }
+.wallet-adapter-button-trigger:hover { background: var(--brand-hover) !important; }
 .wallet-adapter-modal-wrapper { background: var(--surface) !important; color: var(--ink) !important; border: 1px solid var(--line); }
 .wallet-adapter-modal-title { color: var(--ink) !important; font-family: inherit !important; font-weight: 500 !important; }
 .wallet-adapter-modal-list .wallet-adapter-button { color: var(--ink) !important; font-family: inherit !important; }

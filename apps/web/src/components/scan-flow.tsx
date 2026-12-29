@@ -648,7 +648,7 @@ export function ScanFlow() {
           <div className="mt-6 grid gap-4 sm:grid-cols-2">
             <label className="card block p-4 text-sm">
               <span className="font-medium">Fill level {fill == null ? "not set" : `${fill} %`}</span>
-              <input type="range" min={0} max={100} value={fill ?? 50} onChange={(e) => setFill(+e.target.value)} onPointerUp={(e) => setFill(+e.currentTarget.value)} className="mt-2 w-full accent-sage" />
+              <input type="range" min={0} max={100} value={fill ?? 50} onChange={(e) => setFill(+e.target.value)} onPointerUp={(e) => setFill(+e.currentTarget.value)} className="mt-2 w-full accent-brand" />
               <span className="text-xs text-muted">Move the slider to the level you see on the bottle.</span>
             </label>
             <div className="card p-4 text-sm">

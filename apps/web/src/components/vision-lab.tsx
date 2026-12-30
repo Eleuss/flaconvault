@@ -205,7 +205,8 @@ export function VisionLab() {
               <Pill tone="none">Light: {reading?.found && reading.uv !== 3 ? indicatorText("uv", reading.uv).detail : "not fitted"}</Pill>
             </div>
             {reading.reason && <p className="mt-2 text-xs text-muted">{reading.reason}</p>}
-            <div className="mt-4 grid grid-cols-6 gap-2">
+            {/* The fields look like the card's in both modes: paper, and black once triggered. */}
+            <div className="paper -mx-2 -mb-2 mt-2 grid grid-cols-6 gap-2 rounded-lg bg-surface p-2">
               {HEAT_FIELDS_C.map((c, i) => {
                 const f = reading.heatFields[i];
                 return (

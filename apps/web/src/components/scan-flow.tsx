@@ -609,7 +609,7 @@ export function ScanFlow() {
             <video ref={video} playsInline muted className="block w-full" onPlaying={() => setCamReady(true)} onLoadedData={(e) => { if (e.currentTarget.videoWidth > 0) setCamReady(true); }} />
             <div className="pointer-events-none absolute inset-0">
               <div className="absolute left-[10%] top-[18%] h-[64%] w-[80%] rounded-lg border-2 border-white/80" />
-              <div className="absolute left-3 top-3 rounded-md bg-ink px-2 py-1 font-mono text-lg font-bold text-white">{session ? nonceCode(session.nonce) : ""}</div>
+              <div className="absolute left-3 top-3 rounded-md bg-[#141414] px-2 py-1 font-mono text-lg font-bold text-white">{session ? nonceCode(session.nonce) : ""}</div>
             </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-3">

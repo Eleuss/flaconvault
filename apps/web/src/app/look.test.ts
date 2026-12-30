@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Logo } from "@/components/logo";
+import tailwind from "../../tailwind.config";
 
 const SRC = resolve(__dirname, "..");
 const css = readFileSync(join(SRC, "app/globals.css"), "utf8");
@@ -33,6 +34,7 @@ test("every colour has its value for dark mode", () => {
   assert.ok(Object.keys(LIGHT).length > 15);
   assert.deepEqual(Object.keys(DARK), Object.keys(LIGHT));
   assert.match(css, /color-scheme: light dark;/, "scroll bars and form controls go along");
+  assert.deepEqual(tailwind.theme?.extend?.borderColor, { DEFAULT: "var(--edge)" }, "an edge without a colour of its own turns too");
 });
 
 test("every text reads on the grounds it stands on, in both modes (WCAG AA)", () => {

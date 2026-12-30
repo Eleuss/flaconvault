@@ -11,6 +11,7 @@
   --ink: #141414;
   --muted: #4a4a46;
   --line: #e2ddd3;
+  --edge: #e5e7eb; /* Tailwind's grey, for an edge without a colour of its own: it can't mix border-bad/20 from a variable */
   --brand: #20432f; /* bottle green: main buttons */
   --brand-hover: #2c5a40;
   --on-brand: #ffffff; /* the label on a main button */
@@ -39,6 +40,7 @@
     --ink: #ece7de;
     --muted: #9a9387;
     --line: #3a3732;
+    --edge: #3a3732;
     --brand: #9cc0ab;
     --brand-hover: #b4d1c0;
     --on-brand: #141414;

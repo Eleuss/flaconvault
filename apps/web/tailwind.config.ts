@@ -20,6 +20,7 @@ const config: Config = {
         bad: { DEFAULT: "var(--bad)", tint: "var(--bad-tint)" },
         none: { DEFAULT: "var(--none)", tint: "var(--none-tint)" },
       },
+      borderColor: { DEFAULT: "var(--edge)" },
       fontFamily: {
         sans: ["var(--font-geist)", "Geist", "system-ui", "sans-serif"],
         mono: ["ui-monospace", "SF Mono", "Menlo", "monospace"],

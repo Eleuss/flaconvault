@@ -15,8 +15,12 @@ export const metadata: Metadata = {
   icons: { icon: "/icon.svg", apple: "/apple-icon.png" },
 };
 export const viewport: Viewport = {
-  themeColor: "#f5f2ec",
-  colorScheme: "light",
+  // The browser's own bar wears the page's ground (--bg in globals.css) in both modes.
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f5f2ec" },
+    { media: "(prefers-color-scheme: dark)", color: "#121110" },
+  ],
+  colorScheme: "light dark",
   width: "device-width", initialScale: 1, viewportFit: "cover",
 };
 

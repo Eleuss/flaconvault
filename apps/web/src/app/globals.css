@@ -2,7 +2,8 @@
 @tailwind components;
 @tailwind utilities;
 
-/* The marketplace's palette (flaconvault.com): cream ground, ink type, bottle green for actions. Light only. */
+/* The marketplace's palette (flaconvault.com): cream ground, ink type, bottle green for actions. On a device in dark mode
+   the same look on warm near-black, below. */
 :root {
   --bg: #f5f2ec;
   --surface: #fbf9f5; /* cards, footer */
@@ -10,9 +11,11 @@
   --ink: #141414;
   --muted: #4a4a46;
   --line: #e2ddd3;
-  --brand: #20432f; /* bottle green: main buttons, white label */
+  --brand: #20432f; /* bottle green: main buttons */
   --brand-hover: #2c5a40;
+  --on-brand: #ffffff; /* the label on a main button */
   --link: #20432f;
+  --mark: #20432f; /* the bottle in the logo */
   /* Status: always with an icon and a label, never colour alone, never bottle green. */
   --ok: #176b3c;
   --ok-tint: #e3f0e7;
@@ -22,7 +25,34 @@
   --bad-tint: #f6e3e1;
   --none: #3d3a35;
   --none-tint: #e9e4da;
-  color-scheme: light;
+  color-scheme: light dark;
+}
+
+/* Dark: bottle green is too dark for words on near-black, so its light partner takes its place, with an ink label. The
+   steps between the grounds are the light ones, so what shows on a card there shows here too. The pages follow the device
+   and have no switch: whoever is here has just held that phone to a seal, and nothing is stored on it. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121110;
+    --surface: #1a1916;
+    --second: #2b2925;
+    --ink: #ece7de;
+    --muted: #9a9387;
+    --line: #3a3732;
+    --brand: #9cc0ab;
+    --brand-hover: #b4d1c0;
+    --on-brand: #141414;
+    --link: #9cc0ab;
+    --mark: #f5f2ec; /* the designer's paper colour */
+    --ok: #5dbe84;
+    --ok-tint: #15291d;
+    --warn: oklch(0.78 0.14 70);
+    --warn-tint: oklch(0.28 0.05 70);
+    --bad: #e5847b;
+    --bad-tint: #341715;
+    --none: #b3aca1;
+    --none-tint: #26241f;
+  }
 }
 
 html { background: var(--bg); text-rendering: optimizeLegibility; }
@@ -38,7 +68,7 @@ h1, h2, h3, p, li, dt, dd, summary { text-wrap: balance; }
 .headline { font-weight: 500; letter-spacing: -0.03em; }
 .eyebrow { @apply text-sm text-muted; }
 .tabular { font-variant-numeric: tabular-nums; }
-.btn { @apply inline-flex h-11 items-center justify-center gap-2 rounded-full bg-brand px-5 text-base font-medium text-white transition-colors hover:bg-brand-hover disabled:pointer-events-none disabled:opacity-40; }
+.btn { @apply inline-flex h-11 items-center justify-center gap-2 rounded-full bg-brand px-5 text-base font-medium text-on-brand transition-colors hover:bg-brand-hover disabled:pointer-events-none disabled:opacity-40; }
 /* The second button: a grey fill without an outline. */
 .btn-outline { @apply inline-flex h-11 items-center justify-center gap-2 rounded-full bg-second px-5 text-base font-medium text-ink transition-colors hover:bg-line disabled:pointer-events-none disabled:opacity-40; }
 .btn-sm { @apply h-9 px-4 text-sm; }
@@ -51,7 +81,7 @@ h1, h2, h3, p, li, dt, dd, summary { text-wrap: balance; }
 }
 
 /* wallet adapter button (expert pages) in the house style */
-.wallet-adapter-button-trigger { background: var(--brand) !important; color: #fff !important; border-radius: 9999px !important; height: 36px !important; font-size: 14px !important; font-family: inherit !important; padding: 0 16px !important; }
+.wallet-adapter-button-trigger { background: var(--brand) !important; color: var(--on-brand) !important; border-radius: 9999px !important; height: 36px !important; font-size: 14px !important; font-family: inherit !important; padding: 0 16px !important; }
 .wallet-adapter-button-trigger:hover { background: var(--brand-hover) !important; }
 .wallet-adapter-modal-wrapper { background: var(--surface) !important; color: var(--ink) !important; border: 1px solid var(--line); }
 .wallet-adapter-modal-title { color: var(--ink) !important; font-family: inherit !important; font-weight: 500 !important; }

@@ -3,8 +3,9 @@
 @tailwind utilities;
 
 /* The marketplace's palette (flaconvault.com): cream ground, ink type, bottle green for actions. On a device in dark mode
-   the same look on warm near-black, below. */
-:root {
+   the same look on warm near-black, below. A .paper part keeps these colours there too: it shows a printed thing. */
+:root,
+.paper {
   --bg: #f5f2ec;
   --surface: #fbf9f5; /* cards, footer */
   --second: #ece7dd; /* quiet buttons and chips */
@@ -29,9 +30,10 @@
   color-scheme: light dark;
 }
 
-/* Dark: bottle green is too dark for words on near-black, so its light partner takes its place, with an ink label. The
-   steps between the grounds are the light ones, so what shows on a card there shows here too. The pages follow the device
-   and have no switch: whoever is here has just held that phone to a seal, and nothing is stored on it. */
+/* Dark: bottle green is too dark for words on near-black, so its light partner takes its place, with an ink label. No
+   step from one ground to another is smaller than in light mode, so what shows on its ground there shows here too. The
+   pages follow the device and have no switch: whoever is here has just held that phone to a seal, and nothing is stored
+   on it. */
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #121110;
@@ -90,3 +92,8 @@ h1, h2, h3, p, li, dt, dd, summary { text-wrap: balance; }
 .wallet-adapter-modal-list .wallet-adapter-button { color: var(--ink) !important; font-family: inherit !important; }
 .wallet-adapter-modal-list .wallet-adapter-button:hover { background: var(--bg) !important; }
 .wallet-adapter-modal-button-close { background: var(--line) !important; }
+/* The library's grey cross is too faint on the dark disc. */
+@media (prefers-color-scheme: dark) {
+  .wallet-adapter-modal-wrapper .wallet-adapter-modal-button-close svg { fill: var(--muted); }
+  .wallet-adapter-modal-wrapper .wallet-adapter-modal-button-close:hover svg { fill: var(--ink); }
+}
